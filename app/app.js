@@ -13,8 +13,9 @@
     open: '<svg viewBox="0 0 20 20" role="img" aria-label="Belum terpenuhi"><circle cx="10" cy="10" r="8" fill="none" stroke="var(--control)" stroke-width="2"/></svg>',
   };
   const TILE = { makan: 'Makan', jajan: 'Jajan', transport: 'Transportasi', kos: 'Kos & kuota', kuliah: 'Kuliah', hiburan: 'Hiburan', belanja: 'Belanja', sehat: 'Kesehatan', lain: 'Lainnya', tabungan: 'Nabung' };
+  const BASE_TILES = Object.keys(TILE);
   const catsOf = (type) => (type === 'in' ? L.IN : L.OUT);
-  const badge = (cat, type, small) => `<span class="badge ${small ? 'small ' : ''}${type === 'in' ? 'k-in' : `k-${cat}`}">${icon(cat)}</span>`;
+  const badge = (cat, type, small) => (type !== 'in' && L.OUT[cat]?.custom ? `<span class="badge ${small ? 'small ' : ''}k-lain letter" aria-hidden="true">${esc(L.OUT[cat].name[0].toUpperCase())}</span>` : `<span class="badge ${small ? 'small ' : ''}${type === 'in' ? 'k-in' : `k-${cat}`}">${icon(cat)}</span>`);
   document.querySelectorAll('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
 
   // ---------- Data ----------
@@ -34,6 +35,7 @@
     if (!validDate(p.start) || !validDate(p.until) || p.until < p.start || L.planDays(p) > 800) return null;
     const kept = Object.fromEntries([...PLAN_KEYS, 'start', 'until', 'mode'].map((key) => [key, p[key]]));
     if (validDate(p.ended) && p.ended >= p.start) kept.ended = p.ended;
+    for (const key of ['nabung', 'jajan']) if (Number.isSafeInteger(p[key]) && p[key] >= 0) kept[key] = p[key];
     return kept;
   }
   const validTx = (t) => t && typeof t === 'object' && ['in', 'out'].includes(t.type)
@@ -41,8 +43,8 @@
     && validDate(t.date);
   function clean(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.txs)) throw new Error('bukan data Sisaku');
+    const own = L.cleanCats(raw.settings?.cats); const ids = new Set(own.map((c) => c.id));
     const txs = raw.txs.filter(validTx).map((t) => {
-      const cats = t.type === 'in' ? L.IN : L.OUT;
       const extra = t.type === 'out' && t.extra === true && t.cat !== 'tabungan';
       const cover = {};
       if (extra) for (const key of ['cadangan', 'senang', 'tabungan', 'simpanan', 'makan']) { const n = t.cover?.[key]; if (Number.isSafeInteger(n) && n > 0) cover[key] = n; }
@@ -50,12 +52,20 @@
         ...(t.akhir === true && t.type === 'out' && t.cat === 'tabungan' ? { akhir: true } : {}),
         ...(extra ? { extra, cover: L.trimCover(cover, t.amount), ...(t.reset === true ? { reset: true } : {}) } : {}),
         id: crypto.randomUUID(), type: t.type, amount: t.amount, date: t.date,
-        cat: Object.hasOwn(cats, t.cat) ? t.cat : (t.type === 'in' ? 'lainin' : 'lain'), note: String(t.note || '').slice(0, 80),
+        cat: (t.type === 'in' ? Object.hasOwn(L.IN, t.cat) : BASE_TILES.includes(t.cat) || ids.has(t.cat)) ? t.cat : (t.type === 'in' ? 'lainin' : 'lain'), note: String(t.note || '').slice(0, 80),
       };
     });
     const settings = { ...DEFAULTS };
     for (const k of Object.keys(DEFAULTS)) if (Number.isSafeInteger(raw.settings?.[k]) && raw.settings[k] >= 0) settings[k] = raw.settings[k];
+    if (own.length) settings.cats = own;
     return { txs, settings, plan: cleanPlan(raw.plan), demo: raw.demo === true, dropped: raw.txs.length - txs.length };
+  }
+  // Kategori buatan pengguna tetap ada saat data contoh dimuat atau dihapus.
+  const freshSettings = () => ({ ...DEFAULTS, ...(state.settings.cats ? { cats: state.settings.cats } : {}) });
+  function useCats() {
+    const own = state.settings.cats || []; L.setCustom(own);
+    for (const c of Object.keys(TILE)) if (!BASE_TILES.includes(c)) delete TILE[c];
+    for (const c of own) TILE[c.id] = c.name;
   }
   function problem(text) { $('problem').textContent = text; $('problem').hidden = !text; }
 
@@ -166,7 +176,7 @@
       <p>${span}${s.billsLeft ? ` Sudah disisihkan ${L.rp(s.billsLeft)} untuk tagihan${s.savingLeft ? ` dan ${L.rp(s.savingLeft)} untuk ditabung` : ''}.` : s.savingLeft ? ` Sudah disisihkan ${L.rp(s.savingLeft)} untuk ditabung.` : ''}</p>`;
   }
 
-  const outTiles = () => Object.keys(TILE).map((c) => `<button type="button" class="tile" data-add="${c}">${badge(c, 'out')}${TILE[c]}</button>`).join('');
+  const outTiles = () => Object.keys(TILE).map((c) => `<button type="button" class="tile" data-add="${c}">${badge(c, 'out')}${esc(TILE[c])}</button>`).join('') + `<button type="button" class="tile" data-add="baru"><span class="badge new">${icon('plus')}</span>Buat sendiri</button>`;
   const inTile = '<button type="button" class="tile wide" data-add="in"><span class="badge k-in">' + icon('masuk') + '</span>Uang masuk</button>';
   function renderQuick() {
     $('tiles').innerHTML = outTiles() + inTile;
@@ -178,12 +188,12 @@
 
   function envRows(list) {
     return list.map((e) => {
-      const left = e.budget - e.spent; const over = left < 0;
+      const left = e.budget - e.spent; const none = !e.budget; const over = left < 0 && !none;
       const daily = ['makan', 'transport', 'senang'].includes(e.key) && left > 0 && e.daysLeft > 0 ? `, ${L.rp(Math.floor(left / e.daysLeft / 500) * 500)} per hari` : '';
-      const text = e.key === 'tabungan' ? (left > 0 ? `Kurang ${L.rp(left)}` : 'Tercapai') : over ? `Lewat ${L.rp(-left)}` : `Sisa ${L.rp(left)}`;
+      const text = none ? `Terpakai ${L.rp(e.spent)}` : e.key === 'tabungan' ? (left > 0 ? `Kurang ${L.rp(left)}` : 'Tercapai') : over ? `Lewat ${L.rp(-left)}` : `Sisa ${L.rp(left)}`;
       return `<div class="env ${over && e.key !== 'tabungan' ? 'over' : ''}">${badge(e.key, 'out', true)}<div><div class="env-line"><b>${esc(e.name)}</b><span>${text}</span></div>
-        <div class="meter"><i style="width:${e.budget ? Math.min(100, (e.spent / e.budget) * 100) : 100}%"></i></div>
-        <p class="sub">${L.rp(e.spent)} dari ${L.rp(e.budget)}${daily}</p></div></div>`;
+        ${none ? '<p class="sub">Tidak punya jatah di rencana ini</p>' : `<div class="meter"><i style="width:${Math.min(100, (e.spent / e.budget) * 100)}%"></i></div>
+        <p class="sub">${L.rp(e.spent)} dari ${L.rp(e.budget)}${daily}</p>`}</div></div>`;
     }).join('');
   }
 
@@ -211,7 +221,7 @@
     const prev = L.sum(state.txs.filter((t) => L.isSpend(t) && t.date.startsWith(prevMonth) && t.date.slice(8) <= limit));
     const R = 17.5; const C = 2 * Math.PI * R; const gap = rows.length > 1 ? 0.45 : 0; let at = 0;
     const arcs = rows.map((r) => {
-      const len = r.share * C; const seg = `<circle cx="21" cy="21" r="${R}" data-seg="${r.cat}" stroke="var(--c-${r.cat})" stroke-dasharray="${Math.max(len - gap, 0.15)} ${C}" stroke-dashoffset="${-at}"/>`;
+      const len = r.share * C; const seg = `<circle cx="21" cy="21" r="${R}" data-seg="${r.cat}" stroke="var(--c-${r.cat}, var(--c-lain))" stroke-dasharray="${Math.max(len - gap, 0.15)} ${C}" stroke-dashoffset="${-at}"/>`;
       at += len; return seg;
     }).join('');
     $('where').innerHTML = `<div class="donut"><svg viewBox="0 0 42 42" aria-hidden="true">${arcs}</svg><div><small></small><b></b></div></div>
@@ -347,6 +357,7 @@
   }
 
   function render() {
+    useCats();
     $('demo-bar').hidden = !state.demo;
     renderHero(); renderSavings(); renderQuick(); renderPlan(); renderMonths(); renderWhere(); renderAdvice(); renderHistory();
   }
@@ -516,7 +527,7 @@
   function addTx(t) {
     const undo = snapshot(); const wasDemo = state.demo;
     // Catatan asli pertama menggantikan data contoh, supaya tidak tercampur.
-    if (wasDemo) state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+    if (wasDemo) state = { txs: [], settings: freshSettings(), plan: null, demo: false };
     const tx = { id: crypto.randomUUID(), ...t };
     state.txs.push(tx);
     month = t.date.slice(0, 7); filter = null;
@@ -598,9 +609,53 @@
     el.scrollTop = 0;
   }
 
+  // ---------- Kategori buatan sendiri ----------
+  const CAT_IDEAS = ['Laundry', 'Skincare', 'Game', 'Donasi', 'Hadiah', 'Organisasi', 'Olahraga', 'Peliharaan'];
+  const nameField = (value = '') => `<label class="field"><span>Nama kategori</span><input data-name maxlength="20" autocomplete="off" value="${esc(value)}"></label><p class="error" role="alert"></p>`;
+  const sameName = (name) => Object.keys(TILE).find((c) => TILE[c].toLowerCase() === name.toLowerCase());
+  function newCat(then) {
+    const el = openPanel('Kategori baru', `<p class="fine">Ketuk salah satu, atau tulis namanya sendiri.</p><div class="row-chips">${CAT_IDEAS.filter((n) => !sameName(n)).map((n) => `<button type="button" class="chip" data-idea="${n}">${n}</button>`).join('')}</div>
+      ${nameField()}<button type="button" class="primary full" data-add-cat>Tambah kategori</button>`);
+    const create = (raw) => {
+      const name = L.catName(raw);
+      if (!name) { el.querySelector('.error').textContent = 'Tulis namanya dulu.'; return; }
+      let id = sameName(name);
+      if (!id) {
+        const own = state.settings.cats || [];
+        if (own.length >= 40) { el.querySelector('.error').textContent = 'Sudah ada 40 kategori. Hapus yang tidak dipakai lewat Pengaturan.'; return; }
+        id = `x${Date.now().toString(36)}`; state.settings.cats = [...own, { id, name }]; save(); render();
+      }
+      then(id);
+    };
+    el.querySelectorAll('[data-idea]').forEach((b) => { b.onclick = () => create(b.dataset.idea); });
+    el.querySelector('[data-add-cat]').onclick = () => create(el.querySelector('[data-name]').value);
+    el.querySelector('[data-name]').onkeydown = (e) => { if (e.key === 'Enter') create(e.target.value); };
+  }
+  function manageCats() {
+    const own = state.settings.cats || [];
+    const el = openPanel('Kategori buatanmu', `${own.length ? `<div class="options">${own.map((c) => `<button type="button" class="option" data-own="${c.id}"><span>${esc(c.name)}</span><b>Ubah</b></button>`).join('')}</div>` : '<p class="fine">Belum ada. Kategori yang kamu buat muncul di Beranda bersama yang lain.</p>'}<button type="button" class="primary full" data-new-cat style="margin-top:14px">Tambah kategori</button>`);
+    el.querySelector('[data-new-cat]').onclick = () => newCat(manageCats);
+    el.querySelectorAll('[data-own]').forEach((b) => { b.onclick = () => editCat(b.dataset.own); });
+  }
+  function editCat(id) {
+    const own = state.settings.cats; const old = own.find((c) => c.id === id);
+    const el = openPanel('Ubah kategori', `${nameField(old.name)}<button type="button" class="primary full" data-rename>Simpan nama</button><button type="button" class="soft full danger" data-remove style="margin-top:8px">Hapus kategori</button><p class="fine" style="margin-top:12px">Kalau dihapus, catatannya tetap ada dan pindah ke Lainnya.</p>`);
+    el.querySelector('[data-rename]').onclick = () => {
+      const name = L.catName(el.querySelector('[data-name]').value); const same = name && sameName(name);
+      if (!name || (same && same !== id)) { el.querySelector('.error').textContent = name ? 'Nama itu sudah dipakai.' : 'Tulis namanya dulu.'; return; }
+      const undo = snapshot(); state.settings.cats = own.map((c) => (c.id === id ? { id, name } : c)); save(); render(); manageCats(); toast('Nama kategori diubah.', undo);
+    };
+    el.querySelector('[data-remove]').onclick = () => {
+      const undo = snapshot(); filter = null;
+      state.txs = state.txs.map((t) => (t.cat === id ? { ...t, cat: 'lain', note: t.note || old.name } : t));
+      state.settings.cats = own.filter((c) => c.id !== id); el.close(); save(); render(); toast(`Kategori ${old.name} dihapus.`, undo);
+    };
+  }
+
   const surpriseBtn = `<button type="button" class="surprise" data-surprise>${icon('kejutan')}<span>Pengeluaran tak terduga<small>Lihat dampaknya, lalu sesuaikan rencana</small></span>${icon('next')}</button>`;
   function openAdd(cat) {
     const el = $('sheet');
+    if (cat === 'baru') { newCat(openAdd); return; }
     if (!cat) {
       el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">Catat apa?</h2>${closeBtn}</div><div class="tiles">${outTiles()}${inTile}</div>${surpriseBtn}`;
       el.onkeydown = null;
@@ -611,9 +666,9 @@
     // Selama data contoh tampil, pilihan nominal jangan mengikuti data contoh.
     const src = state.demo ? { txs: [], plan: null } : state;
     if (cat === 'in') {
-      openSheet({ title: 'Uang masuk', badge: `<span class="badge small k-in">${icon('masuk')}</span>`, type: 'in', cats: Object.keys(L.IN), cat: 'ortu', chips: (c) => L.amountsFor(c, src.txs, src.plan), date: today(), instant: true, onSave: (v) => addTx({ type: 'in', ...v }) });
+      openSheet({ title: 'Uang masuk', badge: `<span class="badge small k-in">${icon('masuk')}</span>`, type: 'in', cats: Object.keys(L.IN), cat: 'ortu', chips: (c) => L.amountsFor(c, src.txs, src.plan), date: today(), note: '', instant: true, onSave: (v) => addTx({ type: 'in', ...v }) });
     } else {
-      openSheet({ title: L.OUT[cat].name, badge: badge(cat, 'out', true), cat, chips: L.amountsFor(cat, src.txs, src.plan), date: today(), instant: true, onSave: (v) => addTx({ type: 'out', ...v }) });
+      openSheet({ title: L.OUT[cat].name, badge: badge(cat, 'out', true), cat, chips: L.amountsFor(cat, src.txs, src.plan), date: today(), note: '', instant: true, onSave: (v) => addTx({ type: 'out', ...v }) });
     }
   }
   function openEdit(id) {
@@ -739,28 +794,29 @@
   const MAX_DAYS = 366;
 
   const STEPS = [
-    { title: 'Berapa dana yang kamu punya?', lead: () => 'Semua uang yang boleh dipakai untuk rencana ini.', ask: () => [{ key: 'fund', chips: k(300, 500, 1000, 1500, 2000, 3000), step: 50000 }] },
-    { title: 'Harus cukup sampai kapan?', lead: () => 'Pilih tanggal berapa saja. Tanggal itu ikut dihitung.', ask: () => [{ key: 'until', calendar: true }] },
-    { title: 'Kos dan kuota yang kamu bayar sendiri', lead: () => 'Pilih Tidak ada kalau dibayari atau tinggal di rumah.', ask: (a) => [
+    { title: 'Berapa dana yang kamu punya?', short: 'Dana', lead: () => 'Semua uang yang boleh dipakai untuk rencana ini.', ask: () => [{ key: 'fund', chips: k(300, 500, 1000, 1500, 2000, 3000), step: 50000 }] },
+    { title: 'Harus cukup sampai kapan?', short: 'Tanggal', lead: () => 'Pilih tanggal berapa saja. Tanggal itu ikut dihitung.', ask: () => [{ key: 'until', calendar: true }] },
+    { title: 'Kos dan kuota yang kamu bayar sendiri', short: 'Kos & kuota', lead: () => 'Pilih Tidak ada kalau dibayari atau tinggal di rumah.', ask: (a) => [
       { key: 'kos', name: 'Kos sekali bayar', chips: k(0, 500, 750, 1000, 1500), step: 50000 },
       ...(a.kos ? [{ key: 'kosTimes', name: `Berapa kali bayar kos sampai ${L.longDate(a.until)}?`, options: Array.from({ length: Math.min(13, L.guessKosTimes(L.planDays(a)) + 2) + 1 }, (_, i) => [i, i ? `${i} kali` : 'Sudah lunas']) }] : []),
       { key: 'kuota', name: 'Paket kuota sekali beli', chips: k(0, 25, 50, 75, 100), step: 5000 },
       ...(a.kuota ? [{ key: 'kuotaTimes', name: `Berapa kali beli kuota sampai ${L.longDate(a.until)}?`, options: Array.from({ length: Math.min(13, L.guessKuotaTimes(L.planDays(a)) + 2) + 1 }, (_, i) => [i, i ? `${i} kali` : 'Masih ada']) }] : [])] },
-    { title: 'Harga makan di sekitarmu', lead: () => 'Harga sekali makan yang biasa kamu pilih, termasuk minum.', ask: () => [['pagi', 'Pagi'], ['siang', 'Siang'], ['malam', 'Malam']].map(([key, name]) => ({ key, name, chips: MEAL, none: 'Tidak beli', step: 1000 })) },
-    { title: 'Sehari-hari naik apa?', lead: () => 'Pilih yang paling sering.', ask: (a) => [{ key: 'mode', modes: { motor: 'Motor sendiri', umum: 'Ojek atau angkot', jalan: 'Jalan kaki' } }, ...({
+    { title: 'Harga makan di sekitarmu', short: 'Makan', lead: () => 'Harga sekali makan yang biasa kamu pilih, termasuk minum.', ask: () => [['pagi', 'Pagi'], ['siang', 'Siang'], ['malam', 'Malam']].map(([key, name]) => ({ key, name, chips: MEAL, none: 'Tidak beli', step: 1000 })) },
+    { title: 'Sehari-hari naik apa?', short: 'Transportasi', lead: () => 'Pilih yang paling sering.', ask: (a) => [{ key: 'mode', modes: { motor: 'Motor sendiri', umum: 'Ojek atau angkot', jalan: 'Jalan kaki' } }, ...({
       motor: [{ key: 'ride', name: 'Sekali isi bensin', chips: k(15, 20, 25, 30, 40, 50), step: 5000 }, { key: 'every', name: 'Biasanya tahan berapa hari?', options: [2, 3, 4, 5, 7, 10, 14].map((n) => [n, `${n} hari`]), days: true }],
       umum: [{ key: 'ride', name: 'Ongkos pulang pergi sehari', chips: k(6, 10, 15, 20, 30, 40), step: 1000 }, { key: 'every', name: 'Seberapa sering?', options: [[1, 'Setiap hari'], [0, 'Senin sampai Jumat'], [2, '2 hari sekali'], [3, '3 hari sekali'], [5, '5 hari sekali']] }],
     }[a.mode] || [])] },
-    { title: 'Kebutuhan lain', lead: (a) => `Sabun, laundry, fotokopi, obat. Isi totalnya untuk ${L.planDays(a)} hari, sampai ${L.longDate(a.until)}.`, ask: (a) => [{ key: 'lain', chips: (L.planDays(a) < 15 ? k(0, 10, 20, 30, 50, 100) : k(0, 50, 100, 150, 200, 300)).map((n) => n * Math.max(1, Math.round(L.planDays(a) / 30))), step: 10000 }] },
+    { title: 'Kebutuhan lain', short: 'Lainnya', lead: (a) => `Sabun, laundry, fotokopi, obat. Isi totalnya untuk ${L.planDays(a)} hari, sampai ${L.longDate(a.until)}.`, ask: (a) => [{ key: 'lain', chips: (L.planDays(a) < 15 ? k(0, 10, 20, 30, 50, 100) : k(0, 50, 100, 150, 200, 300)).map((n) => n * Math.max(1, Math.round(L.planDays(a) / 30))), step: 10000 }] },
   ];
 
   // edit: mengubah rencana yang berjalan. Selain itu mulai rencana baru hari ini dengan harga lama sebagai isian awal.
   function openPlanner(edit) {
-    const el = $('planner'); let step = 0;
-    const old = state.demo ? null : state.plan;
+    const el = $('planner'); const old = state.demo ? null : state.plan;
+    // seen: hasilnya sudah pernah tampil, jadi tiap bagian bisa diubah sendiri lalu langsung kembali ke hasil.
+    let seen = !!(edit && old); let step = seen ? STEPS.length : 0;
     const a = old ? { ...old } : {};
     const balance = state.demo ? 0 : L.summary(state.txs, state.settings, today()).balance;
-    if (!edit || !old) { a.start = today(); delete a.ended; delete a.until; delete a.kosTimes; delete a.kuotaTimes; delete a.lain; if (balance > 0) a.fund = balance; else delete a.fund; }
+    if (!edit || !old) { a.start = today(); delete a.ended; delete a.nabung; delete a.jajan; delete a.until; delete a.kosTimes; delete a.kuotaTimes; delete a.lain; if (balance > 0) a.fund = balance; else delete a.fund; }
     // Selisih dana dengan yang sudah tercatat, supaya Sisa uang di Beranda sama dengan dana di rencana.
     const missingMoney = () => a.fund - (edit && old ? old.fund : balance);
     // Rencana baru dimulai dari uang yang tersisa, jadi penyesuaian lama tidak dibawa.
@@ -792,6 +848,15 @@
       return `<div class="question">${q.name ? `<h3>${q.name}</h3>` : ''}<div class="${q.name ? 'row-chips' : 'chips'}">${chips.map((n) => `<button type="button" class="chip" data-set="${q.key}" data-v="${n}" aria-pressed="${v === n}">${n ? L.short(n) : q.none || NONE}</button>`).join('')}<button type="button" class="chip" data-other="${q.key}">Lainnya</button></div>
         ${v ? stepper(q.step, L.rp(v), L.short(q.step)) : ''}${q.key === 'fund' && balance > 0 && !edit ? `<p class="hint" style="margin-top:14px">Sisa uang di catatanmu ${L.rp(balance)}.</p>` : ''}</div>`;
     };
+    // Sisa dana setelah biaya: pengguna bebas menentukan berapa ditabung dan berapa untuk jajan.
+    const splits = () => { const p = L.makePlan(a); return { nabung: { name: 'Nabung', v: p.budgets.tabungan, max: p.left }, jajan: { name: 'Jajan & hiburan', v: p.budgets.senang, max: p.left - p.budgets.tabungan } }; };
+    const splitter = () => {
+      const p = L.makePlan(a); if (p.left <= 0) return '';
+      const by = p.left >= 1000000 ? 50000 : p.left >= 200000 ? 10000 : 5000;
+      return `<h3>Atur pembagian sisanya</h3>${Object.entries(splits()).map(([key, s]) => `<div class="question part"><h3>${s.name}</h3><div class="stepper"><button type="button" data-part="${key}" data-by="${-by}" aria-label="Kurangi ${s.name}" ${s.v <= 0 ? 'disabled' : ''}>−</button><button type="button" class="amount" data-type="${key}" aria-label="Ketik jumlah ${s.name}, sekarang ${L.rp(s.v)}">${L.rp(s.v)}</button><button type="button" data-part="${key}" data-by="${by}" aria-label="Tambah ${s.name}" ${s.v >= s.max ? 'disabled' : ''}>+</button></div></div>`).join('')}
+        <p class="hint">Sisanya, ${L.rp(p.cadangan)}, jadi cadangan. Ketuk angkanya untuk mengetik sendiri.</p>${a.nabung !== undefined || a.jajan !== undefined ? '<button type="button" class="plain" data-auto>Kembalikan ke pembagian otomatis</button>' : ''}`;
+    };
+    const jumps = () => `<h3>Ada yang mau diubah?</h3><div class="row-chips">${STEPS.map((s, i) => `<button type="button" class="chip" data-jump="${i}">${s.short}</button>`).join('')}</div>`;
     const moneyNote = () => {
       const more = missingMoney();
       if (more > 0) return `<button type="button" class="toggle" role="switch" aria-checked="${record}" data-record><span>Catat ${L.rp(more)} sebagai uang masuk<br><small>Supaya Sisa uang di Beranda sesuai dengan danamu</small></span><i></i></button>`;
@@ -800,11 +865,11 @@
     };
     const draw = (moved) => {
       const s = STEPS[step];
-      el.innerHTML = `<div class="sheet-head">${step ? `<button type="button" class="round" data-back aria-label="Kembali">${icon('back')}</button>` : ''}<div class="steps" role="progressbar" aria-label="Langkah" aria-valuemin="0" aria-valuemax="${STEPS.length}" aria-valuenow="${step}"><i style="width:${((step + 0.4) / (STEPS.length + 0.4)) * 100}%"></i></div>${closeBtn}</div>`
+      el.innerHTML = `<div class="sheet-head">${step && !(seen && !s) ? `<button type="button" class="round" data-back aria-label="Kembali">${icon('back')}</button>` : ''}<div class="steps" role="progressbar" aria-label="Langkah" aria-valuemin="0" aria-valuemax="${STEPS.length}" aria-valuenow="${step}"><i style="width:${((step + 0.4) / (STEPS.length + 0.4)) * 100}%"></i></div>${closeBtn}</div>`
         + (s ? `<div class="body"><h2 id="planner-title" tabindex="-1">${s.title}</h2><p class="lead">${s.lead(a)}</p>${asks().map(block).join('')}</div>
-             <p class="error" role="alert"></p><button type="button" class="primary full" data-next>${step === STEPS.length - 1 ? 'Hitung sekarang' : 'Lanjut'}</button>`
-          : `<div class="body"><h2 id="planner-title" tabindex="-1">Ini pembagian danamu</h2>${planDetail(a, planTxs())}<h3>Saran untukmu</h3>${tipList(L.planTips(a, planTxs()))}${moneyNote()}</div>
-             <button type="button" class="primary full" data-use>Pakai rencana ini</button>`);
+             <p class="error" role="alert"></p>${step > 1 ? '<p class="fine" style="text-align:center">Boleh dilewati. Yang kosong dianggap Rp 0.</p>' : ''}${seen ? '<button type="button" class="primary full" data-result>Lihat hasilnya</button>' : `<button type="button" class="primary full" data-next>${step === STEPS.length - 1 ? 'Hitung sekarang' : 'Lanjut'}</button>${step > 0 && step < STEPS.length - 1 ? '<button type="button" class="soft full" data-result style="margin-top:8px">Langsung hitung</button>' : ''}`}`
+          : `<div class="body"><h2 id="planner-title" tabindex="-1">Ini pembagian danamu</h2>${planDetail(a, planTxs())}${jumps()}${splitter()}<h3>Saran untukmu</h3>${tipList(L.planTips(a, planTxs()))}${moneyNote()}</div>
+             <button type="button" class="primary full" data-use>${edit && old ? 'Simpan perubahan' : 'Pakai rencana ini'}</button>`);
       if (moved) { el.scrollTop = 0; $('planner-title').focus({ preventScroll: true }); }
     };
     // Menggambar ulang tanpa kehilangan fokus dan posisi gulir.
@@ -814,22 +879,29 @@
       if (key === 'mode' && a.mode !== value) { delete a.ride; delete a.every; }
       if ((key === 'until' && a.until !== value) || (key === 'kos' && !a.kos)) delete a.kosTimes;
       if ((key === 'until' && a.until !== value) || (key === 'kuota' && !a.kuota)) delete a.kuotaTimes;
-      if (key === 'until' && a.until !== value) delete a.lain;
+      if (key === 'until' && a.until !== value && !seen) delete a.lain;
       a[key] = value;
       if (a.kos && a.until && a.kosTimes === undefined) a.kosTimes = L.guessKosTimes(L.planDays(a));
       if (a.kuota && a.until && a.kuotaTimes === undefined) a.kuotaTimes = L.guessKuotaTimes(L.planDays(a));
     };
-    const next = () => {
-      const m = asks().find((q) => a[q.key] === undefined || (q.key === 'fund' && !a.fund));
-      if (m) { el.querySelector('.error').textContent = m.calendar ? 'Pilih tanggalnya dulu.' : m.name ? `Ketuk pilihan untuk "${m.name}" dulu.` : 'Ketuk salah satu dulu.'; return; }
-      if (a.kos === 0) a.kosTimes = 0;
-      if (a.kuota === 0) a.kuotaTimes = 0;
-      if (a.mode === 'jalan') { a.ride = 0; a.every = 1; }
-      step += 1; draw(true);
+    // Hanya dana dan tanggal yang wajib. Langkah lain boleh dilewati.
+    const complain = () => {
+      const bad = !a.fund ? 0 : !a.until ? 1 : -1; if (bad < 0 || bad > step) return false;
+      if (bad !== step) { step = bad; draw(true); }
+      el.querySelector('.error').textContent = bad ? 'Pilih tanggalnya dulu.' : 'Isi danamu dulu.'; return true;
     };
+    const result = () => {
+      if (complain()) return;
+      for (const key of ['kos', 'kuota', 'pagi', 'siang', 'malam', 'lain']) a[key] ??= 0;
+      a.mode ??= 'jalan'; if (a.mode === 'jalan') { a.ride = 0; a.every = 1; } a.ride ??= 0; a.every ??= 1;
+      if (!a.kos) a.kosTimes = 0; if (!a.kuota) a.kuotaTimes = 0;
+      a.kosTimes ??= L.guessKosTimes(L.planDays(a)); a.kuotaTimes ??= L.guessKuotaTimes(L.planDays(a));
+      seen = true; step = STEPS.length; draw(true);
+    };
+    const next = () => { if (step === STEPS.length - 1) { result(); return; } if (complain()) return; step += 1; draw(true); };
     const use = () => {
       const undo = snapshot(); const more = missingMoney(); const first = edit || balance <= 0;
-      if (state.demo) state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+      if (state.demo) state = { txs: [], settings: freshSettings(), plan: null, demo: false };
       state.plan = cleanPlan(a);
       if (edit) state.txs = L.recover(state.txs, state.settings, today(), state.plan);
       else state.txs = state.txs.map((t) => (t.extra && t.date >= a.start ? { ...t, reset: true, cover: t.cover?.simpanan ? { simpanan: t.cover.simpanan } : {} } : t));
@@ -841,7 +913,10 @@
       const b = e.target.closest('button'); if (!b) return;
       const d = b.dataset;
       if ('close' in d) el.close();
-      else if ('back' in d) { step -= 1; draw(true); } else if ('next' in d) next();
+      else if (d.part) { const s = splits()[d.part]; a[d.part] = Math.max(0, Math.min(s.max, s.v + Number(d.by))); redraw(`[data-part="${d.part}"][data-by="${d.by}"]`); }
+      else if (d.type) { const s = splits()[d.type]; openSheet({ title: s.name, amount: s.v, zero: true, max: s.max, maxName: 'Sisa danamu', cta: 'Pakai nominal ini', onSave: (v) => { a[d.type] = v.amount; redraw(`[data-type="${d.type}"]`); } }); }
+      else if ('auto' in d) { delete a.nabung; delete a.jajan; redraw('[data-part]'); }
+      else if ('back' in d) { if (seen) result(); else { step -= 1; draw(true); } } else if ('result' in d) result(); else if (d.jump) { step = Number(d.jump); draw(true); } else if ('next' in d) next();
       else if (d.until) { setValue('until', d.until); shown = d.until.slice(0, 7); redraw(`[data-until="${d.until}"]${'quick' in d ? '[data-quick]' : ':not([data-quick])'}`); } else if (d.cal) { shown = shiftMonth(shown, Number(d.cal)); redraw(`[data-cal="${d.cal}"]`); } else if (d.set) { setValue(d.set, d.set === 'mode' ? d.v : Number(d.v)); redraw(`[data-set="${d.set}"][data-v="${d.v}"]`); } else if (d.by) { setValue(d.key, Math.max(d.key === 'every' ? 1 : 0, a[d.key] + Number(d.by))); redraw(`[data-key="${d.key}"][data-by="${d.by}"]`); } else if (d.other) {
         const q = asks().find((x) => x.key === d.other);
         openSheet({ title: q.name || STEPS[step].title, amount: a[q.key], zero: q.key !== 'fund' && q.key !== 'ride', cta: 'Pakai nominal ini', onSave: (v) => { setValue(q.key, v.amount); redraw(`[data-other="${q.key}"]`); } });
@@ -854,7 +929,7 @@
   // ---------- Pengaturan dan cadangan ----------
   function drawSettings() {
     const active = L.isActive(state.plan, today());
-    const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['guide', 'Cara pakai', 'Buka']];
+    const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['cats', 'Kategori buatanmu', state.settings.cats?.length || 'Tambah'], ['guide', 'Cara pakai', 'Buka']];
     if (Vault.supported) rows.push(['pin', 'Kunci PIN', lock ? 'Aktif' : 'Atur']);
     if (!installed()) rows.push(['install', 'Pasang sebagai aplikasi', 'Lihat']);
     $('settings-list').innerHTML = rows.map(([key, name, v]) => `<button type="button" class="option" data-s="${key}"><span>${name}</span><b>${v}</b></button>`).join('');
@@ -864,6 +939,7 @@
   $('settings-list').onclick = (e) => {
     const b = e.target.closest('[data-s]'); if (!b) return;
     if (b.dataset.s === 'plan') { $('settings').close(); openPlanner(L.isActive(state.plan, today())); return; }
+    if (b.dataset.s === 'cats') { $('settings').close(); manageCats(); return; }
     if (b.dataset.s === 'guide' || b.dataset.s === 'install') { $('settings').close(); openGuide(b.dataset.s === 'guide' ? -1 : GUIDE.findIndex((p) => p.id === 'pasang')); return; }
     if (b.dataset.s === 'pin') { $('settings').close(); if (lock) managePin(); else newPin(); return; }
     editSavedStart();
@@ -973,10 +1049,10 @@
       if (dow === 6 && i % 2) add(d, 'out', 'hiburan', 35000, 'Nonton bareng');
       if (day === 20) add(d, 'out', 'belanja', 65000, 'Sabun dan sampo');
     }
-    state = { txs, plan, settings: { savedStart: 600000 }, demo: true };
+    state = { txs, plan, settings: { ...freshSettings(), savedStart: 600000 }, demo: true };
     month = T.slice(0, 7); filter = null; save(); render(); scrollTo(0, 0); $('toast').hidden = true;
   };
-  $('clear-demo').onclick = () => { const undo = snapshot(); state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false }; filter = null; save(); render(); toast('Data contoh dihapus.', undo); };
+  $('clear-demo').onclick = () => { const undo = snapshot(); state = { txs: [], settings: freshSettings(), plan: null, demo: false }; filter = null; save(); render(); toast('Data contoh dihapus.', undo); };
   $('refresh-market').onclick = loadMarket;
 
   // ---------- Panduan dan pemasangan ----------

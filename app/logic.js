@@ -22,6 +22,20 @@ const Logic = (() => {
     lainin: { name: 'Pemasukan lain' },
     ambil: { name: 'Ambil dari tabungan' },
   };
+  // Kategori buatan pengguna: { id: 'x…', name }. Dihitung sebagai kebutuhan lain di rencana.
+  const NEEDS = ['belanja', 'kuliah', 'sehat', 'lain'];
+  function setCustom(list) {
+    for (const k of Object.keys(OUT)) if (OUT[k].custom) delete OUT[k];
+    for (const c of list) OUT[c.id] = { name: c.name, flex: true, custom: true };
+    GROUPS.kebutuhan.cats = [...NEEDS, ...list.map((c) => c.id)];
+  }
+  // Nama dibersihkan dari tanda yang berarti bagi HTML, karena bisa datang dari file cadangan.
+  const catName = (s) => String(s ?? '').replace(/[<>&"'`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  function cleanCats(raw) {
+    const seen = new Set();
+    return (Array.isArray(raw) ? raw : []).map((c) => ({ id: String(c?.id ?? ''), name: catName(c?.name) }))
+      .filter((c) => /^x[a-z0-9]{1,12}$/.test(c.id) && c.name && !seen.has(c.id) && seen.add(c.id)).slice(0, 40);
+  }
   const DAY = 86400000;
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -236,7 +250,7 @@ const Logic = (() => {
     makan: { name: 'Makan', cats: ['makan'] },
     transport: { name: 'Transportasi', cats: ['transport'] },
     tagihan: { name: 'Kos & kuota', cats: ['kos'] },
-    kebutuhan: { name: 'Kebutuhan lain', cats: ['belanja', 'kuliah', 'sehat', 'lain'] },
+    kebutuhan: { name: 'Kebutuhan lain', cats: NEEDS },
     senang: { name: 'Jajan & hiburan', cats: ['jajan', 'hiburan'] },
     tabungan: { name: 'Nabung', cats: ['tabungan'] },
   };
@@ -266,8 +280,9 @@ const Logic = (() => {
     const needs = totalOf(c);
     const left = a.fund - needs;
     // Sisa dibagi: separuh ditabung (paling banyak 20% dana), 60% dari sisanya untuk jajan, selebihnya cadangan.
-    const tabungan = left > 0 ? down(Math.min(left / 2, a.fund * 0.2), 5000) : 0;
-    const senang = left > 0 ? down((left - tabungan) * 0.6, 5000) : 0;
+    // a.nabung dan a.jajan: angka pilihan pengguna, menggantikan pembagian otomatis.
+    const tabungan = left > 0 ? Math.min(left, a.nabung ?? down(Math.min(left / 2, a.fund * 0.2), 5000)) : 0;
+    const senang = left > 0 ? Math.min(left - tabungan, a.jajan ?? down((left - tabungan) * 0.6, 5000)) : 0;
     const cadangan = left > 0 ? left - tabungan - senang : 0;
     return { days, rides: rideCount(a, days), needs, left, cadangan, budgets: { ...c, senang, tabungan } };
   }
@@ -299,7 +314,7 @@ const Logic = (() => {
     } else if (b.tabungan > 0) {
       add('good', `Pisahkan ${rp(b.tabungan)} untuk tabungan`, `Kalau menunggu sampai ${end}, biasanya sudah terpakai. Simpan di tempat yang berbeda dari uang harian.`);
       if (b.senang / p.days >= 1000) add('info', `Jajan dan hiburan ${rp(down(b.senang / p.days, 500))} per hari`, `Totalnya ${rp(b.senang)} sampai ${end}. Boleh dikumpulkan dulu untuk sekali jalan, asal berhenti saat jatahnya habis.`);
-    } else {
+    } else if (a.nabung === undefined) {
       add('warn', 'Danamu pas, tanpa cadangan', 'Satu pengeluaran mendadak bisa membuatmu kekurangan. Coba cari satu pos yang bisa dikecilkan.');
     }
     if (meals.length) {
@@ -404,7 +419,7 @@ const Logic = (() => {
     txs.filter((t) => t.cat === cat && !t.extra).slice(-60).forEach((t) => { counts[t.amount] = (counts[t.amount] || 0) + 1; });
     const used = Object.keys(counts).map(Number).sort((a, b) => counts[b] - counts[a]).slice(0, 4);
     const fromPlan = !plan ? [] : { makan: [plan.pagi, plan.siang, plan.malam], transport: plan.mode === 'jalan' ? [] : [plan.ride], kos: [plan.kos, plan.kuota], tabungan: [makePlan(plan).budgets.tabungan] }[cat] || [];
-    return [...new Set([...used, ...fromPlan, ...DEFAULT_AMOUNTS[cat].map((n) => n * 1000)])].filter((n) => n > 0).slice(0, 6).sort((a, b) => a - b);
+    return [...new Set([...used, ...fromPlan, ...(DEFAULT_AMOUNTS[cat] || DEFAULT_AMOUNTS.lain).map((n) => n * 1000)])].filter((n) => n > 0).slice(0, 6).sort((a, b) => a - b);
   }
   // Pengeluaran yang berulang (kategori, nominal, dan keterangan sama) untuk dicatat ulang sekali ketuk.
   function favorites(txs, today) {
@@ -421,5 +436,5 @@ const Logic = (() => {
     return n >= 1e6 ? `${f(n / 1e6)}\u00a0jt` : n >= 1000 ? `${f(n / 1000)}rb` : f(n);
   };
 
-  return { OUT, IN, GROUPS, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove };
+  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove };
 })();

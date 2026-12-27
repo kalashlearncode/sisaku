@@ -339,3 +339,9 @@ dialog.lock::backdrop { background: var(--plane); }
 .dots i.on { background: var(--ink); border-color: var(--ink); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .drop-rows .item { grid-template-columns: 1fr auto; } .drop-rows .item > span:first-child { display: none; }
+.letter { font-size: 1.375rem; font-weight: 740; } .badge.small.letter { font-size: 1.0625rem; }
+.badge.new { background: var(--sunken); color: var(--ink); }
+.tile { overflow-wrap: anywhere; }
+.part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; } .part h3 { margin: 0; } .part .stepper { margin: 0; gap: 6px; }
+.stepper .amount { width: auto; min-width: 6.5em; border-radius: 14px; padding: 0 10px; font-size: 1.0625rem; font-weight: 740; }
+.stepper button:disabled { opacity: 0.35; }

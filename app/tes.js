@@ -160,6 +160,22 @@ test('isi rencana mencakup semua catatan dalam jangka waktunya', () => {
   eq(L.inPlanRange(tx('out', 'makan', 1, '2026-12-18'), { ...P, ended: '2026-12-15' }), false);
 });
 
+test('pembagian sisa bisa ditentukan sendiri', () => {
+  const auto = L.makePlan(A); const at = (x) => { const p = L.makePlan({ ...A, ...x }); return [p.budgets.tabungan, p.budgets.senang, p.cadangan]; };
+  eq(at({ nabung: 0, jajan: 0 }), [0, 0, auto.left]);
+  eq(at({ nabung: auto.left, jajan: 50000 }), [auto.left, 0, 0]);
+  eq(at({ nabung: auto.left * 9 })[0], auto.left);
+  eq(at({ fund: 1, nabung: 5000, jajan: 5000 }), [0, 0, 0]);
+});
+test('rencana hanya dana dan tanggal: semua dana jadi sisa', () => eq(L.makePlan({ ...Z, fund: 500000 }).left, 500000));
+test('kategori buatan sendiri dibersihkan', () => eq(L.cleanCats([{ id: 'x1', name: ' <b>Lau"ndry ' }, { id: 'x1', name: 'Kembar' }, { id: 'makan', name: 'Palsu' }, { id: 'x2', name: '' }, null]), [{ id: 'x1', name: 'bLaundry' }]));
+test('kategori buatan sendiri masuk kebutuhan lain', () => {
+  L.setCustom([{ id: 'x1', name: 'Laundry' }]);
+  const e = L.envelopes([tx('out', 'x1', 7000, A.start)], A, A.start).find((x) => x.key === 'kebutuhan');
+  const row = L.byCategory([tx('out', 'x1', 7000, A.start)], A.start.slice(0, 7)).rows[0]; const chips = L.amountsFor('x1', [], null).length;
+  L.setCustom([]); eq([e.spent, row.name, chips, 'x1' in L.OUT], [7000, 'Laundry', 6, false]);
+});
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };
