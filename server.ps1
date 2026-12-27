@@ -131,7 +131,7 @@ while ($listener.IsListening) {
         $path = $ctx.Request.Url.AbsolutePath
         $res.Headers.Add('Cache-Control', 'no-cache')
         $res.Headers.Add('X-Content-Type-Options', 'nosniff')
-        $res.Headers.Add('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.gold-api.com https://open.er-api.com")
+        $res.Headers.Add('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.gold-api.com https://open.er-api.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         if ($path -eq '/api/ping') {
             $res.ContentType = 'text/plain; charset=utf-8'
             $bytes = [Text.Encoding]::UTF8.GetBytes('sisaku')

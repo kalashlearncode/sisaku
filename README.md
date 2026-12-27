@@ -14,3 +14,7 @@ Klik dua kali `Buka Sisaku.cmd`. Tidak perlu memasang apa pun.
 Setiap perubahan di cabang `main` diterbitkan ke GitHub Pages lewat `.github/workflows/terbit.yml`, yang juga memperbarui data pasar secara berkala. Seminggu sekali robotnya menyimpan salinan ke `data/pasar.json`, jadi jalankan `git pull` sebelum mengunggah perubahan.
 
 Tes hitungan: buka `/tes.html`.
+
+## Keamanan
+
+Catatan hanya tersimpan di browser pengguna. Dengan Kunci PIN, catatan dienkripsi (AES-GCM, kunci dari PBKDF2) dan PIN tidak pernah disimpan. Jangan menerbitkan situs lain yang tidak dipercaya dari akun GitHub yang sama, karena berbagi penyimpanan browser dengan Sisaku.

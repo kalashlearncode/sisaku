@@ -25,9 +25,12 @@ const GUIDE = (() => {
     { id: 'pasar', icon: 'market', name: 'Membaca pasar', title: 'Pasar untuk belajar',
       art: '<div class="minis"><div class="mini">Saham (IHSG)<svg viewBox="0 0 100 44" preserveAspectRatio="none"><path class="line" d="M0 34L20 28L40 32L60 16L80 20L100 8"/></svg></div><div class="mini">Emas per gram<svg viewBox="0 0 100 44" preserveAspectRatio="none"><path class="line" d="M0 20L20 26L40 14L60 22L80 12L100 16"/></svg></div></div>',
       text: ['Halaman <b>Pasar</b> menampilkan pergerakan saham dan emas beserta arti sederhananya.', 'Isinya edukasi umum. Sisaku tidak pernah menyuruhmu membeli atau menjual.'] },
+    { id: 'kunci', icon: 'kunci', name: 'Mengunci dengan PIN', title: 'Kunci catatanmu',
+      art: '<div class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>',
+      text: ['Buka <b>Pengaturan</b>, lalu <b>Kunci PIN</b>. Catatanmu dienkripsi, dan Sisaku meminta PIN saat dibuka.', 'PIN yang lupa tidak bisa dipulihkan siapa pun. Unduh cadangan dulu, dan simpan kata sandinya.'] },
     { id: 'cadangan', icon: 'settings', name: 'Menjaga dan memindahkan catatan', title: 'Simpan cadangan sesekali',
       art: `<div class="row-chips" style="margin:0">${chip('Unduh cadangan', true)}${chip('Pulihkan dari file')}</div>`,
-      text: ['Kalau data browser dihapus atau HP hilang, catatannya ikut hilang. Buka <b>Pengaturan</b>, lalu <b>Unduh cadangan</b>.', 'Untuk pindah perangkat, kirim file itu ke perangkat baru dan pilih <b>Pulihkan dari file</b>.'] },
+      text: ['Kalau data browser dihapus atau HP hilang, catatannya ikut hilang. Buka <b>Pengaturan</b>, lalu <b>Unduh cadangan</b>.', 'Kunci filenya dengan kata sandi kalau disimpan atau dikirim lewat internet.', 'Untuk pindah perangkat, kirim file itu ke perangkat baru dan pilih <b>Pulihkan dari file</b>.'] },
     { id: 'pasang', icon: 'install', name: 'Memasang di HP', title: 'Pasang Sisaku di layar utama', art: '<img src="icon-192.png" width="96" height="96" alt="">', install: true,
       text: ['<b>Android:</b> buka Sisaku di Chrome, ketuk menu titik tiga, lalu <b>Tambahkan ke layar utama</b> atau <b>Instal aplikasi</b>.', '<b>iPhone:</b> buka di Safari, ketuk tombol Bagikan, lalu <b>Tambah ke Layar Utama</b>.', 'Setelah terpasang, Sisaku terbuka seperti aplikasi biasa, juga tanpa internet. Hanya data pasar yang perlu internet.'] },
   ];

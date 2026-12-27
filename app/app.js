@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   const L = Logic;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -56,19 +56,89 @@
   }
   function problem(text) { $('problem').textContent = text; $('problem').hidden = !text; }
 
+  // ---------- Kunci PIN ----------
+  let lock = null; // kunci enkripsi, hanya ada di memori selama aplikasi terbuka
+  let writing = Promise.resolve();
+  const TRIES = `${KEY}-coba`;
+  const waitText = (ms) => (ms > 90000 ? `${Math.ceil(ms / 60000)} menit` : `${Math.ceil(ms / 1000)} detik`);
+  // Mengembalikan { text, lock } kalau PIN benar, atau { error }.
+  async function tryPin(pin) {
+    let t = null; try { t = JSON.parse(localStorage.getItem(TRIES)); } catch { /* hitung dari awal */ }
+    if (!Number.isSafeInteger(t?.n) || !Number.isFinite(t.until)) t = { n: 0, until: 0 };
+    const left = t.until - Date.now();
+    if (left > 0 && left <= 3600000) return { error: `Terlalu banyak salah. Coba lagi dalam ${waitText(left)}.` };
+    await writing;
+    const env = Vault.envelope(localStorage.getItem(KEY));
+    if (!env) { location.reload(); return { error: 'Memuat ulang…' }; }
+    try { const r = await Vault.open(env, pin); localStorage.removeItem(TRIES); return r; } catch {
+      const n = t.n + 1; const wait = Vault.waitAfter(n) * 1000;
+      localStorage.setItem(TRIES, JSON.stringify({ n, until: wait ? Date.now() + wait : 0 }));
+      return { error: wait ? `PIN salah. Coba lagi dalam ${waitText(wait)}.` : 'PIN salah. Coba lagi.' };
+    }
+  }
+  // Tombol angka untuk PIN. onPin mengembalikan pesan kesalahan, atau kosong kalau berhasil.
+  function pinPad(el, onPin, error = '') {
+    let pin = ''; let busy = false;
+    el.innerHTML = `<div class="dots" role="status"></div><p class="error" role="alert">${esc(error)}</p>
+      <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0].map((k) => (k === '' ? '<span></span>' : `<button type="button" data-pin="${k}">${k}</button>`)).join('')}<button type="button" data-pin="del" aria-label="Hapus angka terakhir">${icon('erase')}</button></div>`;
+    const show = () => { const d = el.querySelector('.dots'); d.innerHTML = Array.from({ length: 6 }, (_, i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('') + `<span class="sr">${pin.length} dari 6 angka terisi</span>`; };
+    const press = async (k) => {
+      if (busy) return;
+      if (k === 'del') pin = pin.slice(0, -1); else if (pin.length < 6) pin += k;
+      show(); if (k !== 'del') el.querySelector('.error').textContent = '';
+      if (pin.length < 6) return;
+      busy = true; const err = await onPin(pin);
+      busy = false; pin = '';
+      if (err && el.querySelector('.dots')) { show(); el.querySelector('.error').textContent = err; }
+    };
+    el.onclick = (e) => { const b = e.target.closest('[data-pin]'); if (b) press(b.dataset.pin); };
+    el.closest('dialog').onkeydown = (e) => { if (!el.isConnected || !el.querySelector('.dots')) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); };
+    show();
+  }
+  function lockScreen() {
+    return new Promise((done) => {
+      const el = $('lock'); let locked = true;
+      el.oncancel = (e) => e.preventDefault();
+      el.onclose = () => { if (locked) el.showModal(); };
+      const draw = () => {
+        el.innerHTML = `<div class="lock-box"><span class="badge k-topic">${icon('kunci')}</span><h2 id="lock-title" tabindex="-1">Masukkan PIN</h2><div data-pad></div><button type="button" class="plain" data-forgot>Lupa PIN?</button></div>`;
+        pinPad(el.querySelector('[data-pad]'), async (pin) => {
+          const r = await tryPin(pin); if (r.error) return r.error;
+          lock = r.lock; locked = false; el.close(); el.innerHTML = ''; done(r.text); return '';
+        });
+        el.querySelector('[data-forgot]').onclick = forgot;
+      };
+      const forgot = () => {
+        el.innerHTML = `<div class="lock-box"><h2 id="lock-title" tabindex="-1">Lupa PIN?</h2><p>PIN tidak bisa dipulihkan, dan catatan di perangkat ini tidak bisa dibuka tanpanya.</p><p>Kalau punya file cadangan, hapus catatan di sini, lalu pulihkan dari file itu lewat Pengaturan.</p>
+          <button type="button" class="primary full" data-back>Coba PIN lagi</button><button type="button" class="soft full danger" data-wipe style="margin-top:8px">Hapus catatan di perangkat ini</button></div>`;
+        el.querySelector('[data-back]').onclick = draw;
+        el.querySelector('[data-wipe]').onclick = (e) => {
+          if (!e.target.dataset.sure) { e.target.dataset.sure = '1'; e.target.textContent = 'Ketuk lagi untuk menghapus semuanya'; return; }
+          for (const k of [KEY, `${KEY}-rusak`, TRIES]) localStorage.removeItem(k);
+          location.reload();
+        };
+      };
+      draw(); if (!el.open) el.showModal();
+    });
+  }
+
   let state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
   const stored = localStorage.getItem(KEY);
   if (stored) {
-    try { state = clean(JSON.parse(stored)); } catch {
+    const text = Vault.envelope(stored) ? await lockScreen() : stored;
+    try { state = clean(JSON.parse(text)); } catch {
       // Jangan menimpa data yang tidak terbaca; simpan salinannya.
       localStorage.setItem(`${KEY}-rusak`, stored);
       problem('Catatan lama tidak bisa dibaca. Salinannya disimpan di browser. Kalau punya file cadangan, pulihkan lewat Pengaturan.');
     }
   }
+  function saveFailed() { problem('Catatan gagal disimpan karena penyimpanan browser penuh atau diblokir. Unduh cadangan lewat Pengaturan.'); }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ txs: state.txs, settings: state.settings, plan: state.plan, demo: state.demo })); } catch {
-      problem('Catatan gagal disimpan karena penyimpanan browser penuh atau diblokir. Unduh cadangan lewat Pengaturan.');
-    }
+    const text = JSON.stringify({ txs: state.txs, settings: state.settings, plan: state.plan, demo: state.demo });
+    if (!lock) { try { localStorage.setItem(KEY, text); } catch { saveFailed(); } return; }
+    // Enkripsi berjalan di belakang; antrean menjaga supaya catatan terbaru selalu tersimpan terakhir.
+    const use = lock;
+    writing = writing.then(async () => localStorage.setItem(KEY, await Vault.seal(text, use))).catch(saveFailed);
   }
 
   if (state.plan) save(); // rencana versi lama langsung tersimpan dalam bentuk baru
@@ -734,6 +804,7 @@
   function drawSettings() {
     const active = L.isActive(state.plan, today());
     const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['guide', 'Cara pakai', 'Buka']];
+    if (Vault.supported) rows.push(['pin', 'Kunci PIN', lock ? 'Aktif' : 'Atur']);
     if (!installed()) rows.push(['install', 'Pasang sebagai aplikasi', 'Lihat']);
     $('settings-list').innerHTML = rows.map(([key, name, v]) => `<button type="button" class="option" data-s="${key}"><span>${name}</span><b>${v}</b></button>`).join('');
   }
@@ -743,27 +814,95 @@
     const b = e.target.closest('[data-s]'); if (!b) return;
     if (b.dataset.s === 'plan') { $('settings').close(); openPlanner(L.isActive(state.plan, today())); return; }
     if (b.dataset.s === 'guide' || b.dataset.s === 'install') { $('settings').close(); openGuide(b.dataset.s === 'guide' ? -1 : GUIDE.findIndex((p) => p.id === 'pasang')); return; }
+    if (b.dataset.s === 'pin') { $('settings').close(); if (lock) managePin(); else newPin(); return; }
     editSavedStart();
   };
+  function openPanel(title, body) {
+    const el = $('sheet');
+    el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title" tabindex="-1">${title}</h2>${closeBtn}</div>${body}`;
+    el.onkeydown = null;
+    el.onclick = (e) => { if (e.target === el || e.target.closest('[data-close]')) el.close(); };
+    if (!el.open) el.showModal();
+    $('sheet-title').focus({ preventScroll: true });
+    return el;
+  }
+  function newPin(error) {
+    const el = openPanel('Buat PIN 6 angka', '<p class="fine">Catatanmu dienkripsi dengan PIN ini. <b>PIN yang lupa tidak bisa dipulihkan</b>, jadi simpan juga cadangannya.</p><div data-pad></div>');
+    pinPad(el.querySelector('[data-pad]'), (pin) => {
+      if (Vault.weakPin(pin)) return 'PIN itu terlalu mudah ditebak. Pilih yang lain.';
+      openPanel('Ulangi PIN-nya', '<p class="fine">Ketik sekali lagi supaya tidak salah.</p><div data-pad></div>');
+      pinPad(el.querySelector('[data-pad]'), async (again) => {
+        if (again !== pin) { newPin('PIN-nya tidak sama. Mulai lagi.'); return ''; }
+        const before = lock;
+        try {
+          lock = await Vault.create(pin); save(); await writing;
+          // Pastikan bisa dibuka lagi sebelum dianggap berhasil.
+          const env = Vault.envelope(localStorage.getItem(KEY));
+          if (env?.salt !== lock.salt) throw new Error('belum tersimpan');
+          clean(JSON.parse(await Vault.openWith(env, lock)));
+          const broken = localStorage.getItem(`${KEY}-rusak`);
+          if (broken && !Vault.envelope(broken)) localStorage.setItem(`${KEY}-rusak`, await Vault.seal(broken, lock));
+        } catch { lock = before; save(); return 'PIN gagal dipasang. Catatanmu tidak berubah.'; }
+        el.close(); toast('Kunci PIN aktif.'); return '';
+      });
+      return '';
+    }, error);
+  }
+  function managePin() {
+    const el = openPanel('Masukkan PIN sekarang', '<div data-pad></div>');
+    pinPad(el.querySelector('[data-pad]'), async (pin) => {
+      const r = await tryPin(pin); if (r.error) return r.error;
+      openPanel('Kunci PIN', '<p class="fine">Sisaku meminta PIN saat dibuka, dan setelah ditinggalkan lebih dari satu menit.</p><button type="button" class="primary full" data-change>Ganti PIN</button><button type="button" class="soft full danger" data-off style="margin-top:8px">Matikan PIN</button>');
+      el.querySelector('[data-change]').onclick = () => newPin();
+      el.querySelector('[data-off]').onclick = async () => { await writing; lock = null; save(); el.close(); toast('Kunci PIN dimatikan. Catatan tidak lagi dienkripsi.'); };
+      return '';
+    });
+  }
   $('export').onclick = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'sisaku', txs: state.txs, settings: state.settings, plan: state.plan }, null, 1)], { type: 'application/json' }));
+    const text = JSON.stringify({ app: 'sisaku', txs: state.txs, settings: state.settings, plan: state.plan }, null, 1);
+    if (!Vault.supported) { download(text); return; }
+    $('settings').close();
+    const el = openPanel('Unduh cadangan', `<p class="fine">Kunci filenya dengan kata sandi supaya tidak bisa dibaca orang lain. <b>Kata sandi yang lupa tidak bisa dipulihkan.</b></p>
+      <label class="field"><span>Kata sandi, minimal 8 huruf atau angka</span><input data-pass maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="error" role="alert"></p>
+      <button type="button" class="primary full" data-sealed>Unduh terkunci</button><button type="button" class="soft full" data-open style="margin-top:8px">Unduh tanpa kata sandi</button>`);
+    el.querySelector('[data-open]').onclick = () => { download(text); el.close(); toast('Cadangan diunduh tanpa kata sandi.'); };
+    el.querySelector('[data-sealed]').onclick = async (e) => {
+      const pass = el.querySelector('[data-pass]').value;
+      if (pass.trim().length < 8) { el.querySelector('.error').textContent = 'Isi minimal 8 huruf atau angka.'; return; }
+      e.target.disabled = true; e.target.textContent = 'Mengunci…';
+      download(await Vault.seal(text, await Vault.create(pass))); el.close(); toast('Cadangan terkunci diunduh.');
+    };
+  };
+  function download(text) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+
     const a = Object.assign(document.createElement('a'), { href: url, download: `sisaku-${today()}.json` });
     a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  }
   $('import').onclick = () => $('import-file').click();
   $('import-file').onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = '';
     if (!file) return;
+    const text = await file.text(); const env = Vault.envelope(text);
+    if (!env) { offerImport(text); return; }
+    const box = $('import-check');
+    box.innerHTML = '<label class="field" style="margin-top:14px"><span>Kata sandi cadangan ini</span><input data-pass maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="error" role="alert"></p><button type="button" class="primary full">Buka cadangan</button>';
+    box.querySelector('button').onclick = async (ev) => {
+      ev.target.disabled = true;
+      try { offerImport((await Vault.open(env, box.querySelector('[data-pass]').value)).text); } catch { ev.target.disabled = false; box.querySelector('.error').textContent = 'Kata sandinya salah, atau filenya rusak.'; }
+    };
+  };
+  function offerImport(text) {
     const box = $('import-check');
     let data;
-    try { data = clean(JSON.parse(await file.text())); } catch { box.innerHTML = '<p class="error">File ini bukan cadangan Sisaku. Pilih file sisaku-….json.</p>'; return; }
+    try { data = clean(JSON.parse(text)); } catch { box.innerHTML = '<p class="error">File ini bukan cadangan Sisaku. Pilih file sisaku-….json.</p>'; return; }
     box.innerHTML = `<p style="margin:14px 0">File berisi ${data.txs.length} catatan${data.dropped ? ` (${data.dropped} tidak terbaca dan dilewati)` : ''}. Isinya akan menggantikan ${state.txs.length} catatan yang ada sekarang.</p><button type="button" class="primary full">Ganti catatan</button>`;
     box.querySelector('button').onclick = () => {
       const undo = snapshot();
       state = { txs: data.txs, settings: data.settings, plan: data.plan, demo: false };
       problem(''); save(); render(); $('settings').close(); toast('Cadangan dipulihkan.', undo);
     };
-  };
+  }
 
   // ---------- Data contoh ----------
   $('load-demo').onclick = () => {
@@ -825,10 +964,9 @@
   $('open-guide').onclick = () => openGuide(-1);
   $('install-now').onclick = () => openGuide(GUIDE.findIndex((p) => p.id === 'pasang'));
   $('install-later').onclick = () => { localStorage.setItem(`${KEY}-pasang`, 'nanti'); $('install-bar').hidden = true; };
-  addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault(); installPrompt = e;
-    $('install-bar').hidden = !!localStorage.getItem(`${KEY}-pasang`);
-  });
+  const offerInstall = (e) => { installPrompt = e; $('install-bar').hidden = !!localStorage.getItem(`${KEY}-pasang`); };
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); offerInstall(e); });
+  if (earlyInstall) offerInstall(earlyInstall);
   addEventListener('appinstalled', () => { installPrompt = null; $('install-bar').hidden = true; navigator.storage?.persist?.(); toast('Sisaku sudah terpasang.'); });
   // iPhone tidak punya tombol pasang otomatis, jadi tawarkan petunjuknya.
   if (/iPhone|iPad/.test(navigator.userAgent) && !installed() && !localStorage.getItem(`${KEY}-pasang`)) $('install-bar').hidden = false;
@@ -842,7 +980,23 @@
   let shownDay = today();
   addEventListener('visibilitychange', () => { if (!document.hidden && today() !== shownDay) { shownDay = today(); month = shownDay.slice(0, 7); render(); loadMarket(); } });
   // Kalau aplikasi dibuka di dua tab, jangan sampai tab lama menimpa catatan baru.
-  addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { state = clean(JSON.parse(e.newValue)); render(); } catch { /* biarkan tampilan lama */ } } });
+  addEventListener('storage', async (e) => {
+    if (e.key !== KEY || !e.newValue) return;
+    const env = Vault.envelope(e.newValue);
+    // PIN dipasang, diganti, atau dimatikan di tab lain: mulai lagi dari layar kunci.
+    if (!!env !== !!lock || (env && env.salt !== lock.salt)) { location.reload(); return; }
+    try { state = clean(JSON.parse(env ? await Vault.openWith(env, lock) : e.newValue)); render(); } catch { /* biarkan tampilan lama */ }
+  });
+  // Dengan PIN: isi layar disembunyikan saat aplikasi ditinggalkan, dan dikunci lagi setelah satu menit.
+  let leftAt = 0; let relocking = false;
+  addEventListener('visibilitychange', async () => {
+    if (!lock) return;
+    if (document.hidden) { leftAt = Date.now(); document.documentElement.classList.add('cover'); return; }
+    if (!relocking && Date.now() - leftAt > 60000) {
+      relocking = true; const opened = lockScreen();
+      document.documentElement.classList.remove('cover'); await opened; relocking = false;
+    } else document.documentElement.classList.remove('cover');
+  });
   render(); route(true); loadMarket();
   // Pengguna baru disambut panduan singkat, sekali saja.
   if (!stored && !localStorage.getItem(`${KEY}-panduan`)) openGuide(0, true);

@@ -142,5 +142,21 @@ test('hemat makan tidak lewat 30% walau berkali-kali', () => {
   const r = buy(1500000); const have = L.coverSources(r.txs, set, T, A); eq(have.makan, 0);
 });
 
+// Enkripsi berjalan tidak serempak, jadi dites terpisah.
+const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
+const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };
+(async () => {
+const secret = 'Es kopi "susu" \u2615 '.repeat(3000);
+const lockA = await Vault.create('482915'); const sealed = await Vault.seal(secret, lockA); const envA = Vault.envelope(sealed);
+await testAsync('catatan terkunci bisa dibuka dengan PIN yang benar', async () => { eq((await Vault.open(envA, '482915')).text === secret, true); });
+await testAsync('PIN salah ditolak', () => rejects(Vault.open(envA, '482916')));
+await testAsync('data yang diubah ditolak', () => rejects(Vault.open({ ...envA, data: (envA.data[0] === 'A' ? 'B' : 'A') + envA.data.slice(1) }, '482915')));
+await testAsync('isi catatan tidak terbaca di data terkunci', async () => { eq(sealed.includes('kopi') || atob(envA.data).includes('kopi'), false); });
+await testAsync('mengunci dua kali tidak menghasilkan data yang sama', async () => { eq((await Vault.seal(secret, lockA)) === sealed, false); });
+test('catatan biasa tidak dianggap terkunci', () => { eq([Vault.envelope('{"txs":[]}'), Vault.envelope('rusak'), Vault.envelope('null'), Vault.envelope(JSON.stringify({ ...envA, iter: 1e12 }))], [null, null, null, null]); });
+test('PIN mudah ditebak dikenali', () => { eq(['111111', '123456', '654321', '901234', '482915'].map(Vault.weakPin), [true, true, true, false, false]); });
+test('jeda bertambah setelah lima kali salah', () => { eq([1, 4, 5, 6, 20].map(Vault.waitAfter), [0, 0, 30, 60, 3600]); });
+
 const failed = results.filter((r) => r.startsWith('GAGAL')).length;
 document.getElementById('hasil').textContent = `${results.length - failed} lulus, ${failed} gagal\n\n${results.join('\n')}`;
+})();

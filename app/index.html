@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.gold-api.com https://open.er-api.com">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.gold-api.com https://open.er-api.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f1f3f6" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-title" content="Sisaku">
@@ -107,6 +108,7 @@
     </div>
   </main>
 
+  <dialog class="lock" id="lock" aria-labelledby="lock-title"></dialog>
   <dialog class="sheet" id="sheet" aria-labelledby="sheet-title"></dialog>
   <dialog class="sheet planner" id="planner" aria-labelledby="planner-title"></dialog>
   <dialog class="sheet planner guide" id="guide" aria-labelledby="guide-title"></dialog>
@@ -128,6 +130,7 @@
   <script src="logic.js"></script>
   <script src="icons.js"></script>
   <script src="guide.js"></script>
+  <script src="lock.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

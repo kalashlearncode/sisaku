@@ -1,7 +1,7 @@
 // Menyimpan file aplikasi supaya Sisaku tetap terbuka tanpa internet.
 // Versi terbaru dari jaringan didahulukan; simpanan dipakai kalau jaringan mati atau lambat.
 const CACHE = 'sisaku-1';
-const FILES = ['./', 'style.css', 'logic.js', 'icons.js', 'guide.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-apple.png'];
+const FILES = ['./', 'style.css', 'logic.js', 'icons.js', 'guide.js', 'lock.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-apple.png'];
 const URLS = FILES.map((f) => new URL(f, self.registration.scope).href);
 
 self.addEventListener('install', (e) => {
