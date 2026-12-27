@@ -1,0 +1,49 @@
+# Menerbitkan folder app ke GitHub Pages dan memperbarui data pasar.
+name: Terbitkan Sisaku
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Tiap jam saat bursa buka (09.00-17.00 WIB), lalu dua kali di malam dan pagi hari untuk emas.
+    - cron: '17 2-10 * * 1-5'
+    - cron: '17 14,23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  terbit:
+    # Windows, karena server.ps1 ditulis untuk Windows PowerShell 5.1.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+        id: pages
+      - name: Ambil data pasar
+        shell: powershell
+        env:
+          SITUS: ${{ steps.pages.outputs.base_url }}
+        run: |
+          # Data yang sedang terbit dipakai sebagai cadangan kalau sumbernya gagal.
+          try { Invoke-WebRequest "$env:SITUS/market.json" -OutFile cache-pasar.json -UseBasicParsing -TimeoutSec 20 } catch { Write-Host 'Belum ada data sebelumnya.' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -Export app/market.json
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path cache-pasar.json) { Copy-Item cache-pasar.json app/market.json } else { Write-Host 'Terbit tanpa data pasar.' }
+          }
+          exit 0
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: app
+      - uses: actions/deploy-pages@v5
+        id: deploy

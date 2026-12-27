@@ -1,0 +1,844 @@
+(() => {
+  const L = Logic;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const KEY = 'sisaku';
+  const DEFAULTS = { savedStart: 0 };
+  const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const today = () => L.iso(new Date());
+  const ICON = {
+    warn: '<svg viewBox="0 0 20 20" role="img" aria-label="Perlu perhatian"><path d="M10 2 19 18H1Z" fill="var(--warn)"/><path d="M10 8v4.5M10 15.2v.1" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
+    good: '<svg viewBox="0 0 20 20" role="img" aria-label="Terpenuhi"><circle cx="10" cy="10" r="9" fill="var(--good)"/><path d="m6 10.4 2.7 2.7L14 7.6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    info: '<svg viewBox="0 0 20 20" role="img" aria-label="Info"><circle cx="10" cy="10" r="9" fill="var(--series)"/><path d="M10 9.2V14M10 6v.1" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
+    open: '<svg viewBox="0 0 20 20" role="img" aria-label="Belum terpenuhi"><circle cx="10" cy="10" r="8" fill="none" stroke="var(--control)" stroke-width="2"/></svg>',
+  };
+  const TILE = { makan: 'Makan', jajan: 'Jajan', transport: 'Transportasi', kos: 'Kos & kuota', kuliah: 'Kuliah', hiburan: 'Hiburan', belanja: 'Belanja', sehat: 'Kesehatan', lain: 'Lainnya', tabungan: 'Nabung' };
+  const catsOf = (type) => (type === 'in' ? L.IN : L.OUT);
+  const badge = (cat, type, small) => `<span class="badge ${small ? 'small ' : ''}${type === 'in' ? 'k-in' : `k-${cat}`}">${icon(cat)}</span>`;
+  document.querySelectorAll('[data-icon]').forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
+
+  // ---------- Data ----------
+  const PLAN_KEYS = ['fund', 'kos', 'kosTimes', 'kuota', 'kuotaTimes', 'pagi', 'siang', 'malam', 'ride', 'every', 'lain'];
+  const validDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && L.iso(L.parse(d)) === d;
+  function cleanPlan(raw) {
+    if (!raw || typeof raw !== 'object' || !['motor', 'umum', 'jalan'].includes(raw.mode)) return null;
+    let p = raw;
+    // Rencana versi lama memakai tanggal uang masuk dan hitungan per minggu.
+    if (p.income && p.payday >= 1 && p.payday <= 31) {
+      const { start, next } = L.cycle(today(), p.payday);
+      p = { ...p, fund: p.income, start, until: L.addDays(next, -1), kosTimes: p.kos ? 1 : 0, every: Math.max(1, Math.round(7 / (p.rides || 7))) };
+    }
+    // Dulu kuota dan kebutuhan lain diisi per bulan lalu dipotong per hari.
+    if (p.kuotaTimes === undefined && validDate(p.start) && validDate(p.until)) p = { ...p, kuotaTimes: p.kuota ? L.guessKuotaTimes(L.planDays(p)) : 0, lain: Math.ceil((p.lain * L.planDays(p)) / 30 / 1000) * 1000 };
+    if (!PLAN_KEYS.every((key) => Number.isSafeInteger(p[key]) && p[key] >= 0) || !p.fund) return null;
+    if (!validDate(p.start) || !validDate(p.until) || p.until < p.start || L.planDays(p) > 800) return null;
+    return Object.fromEntries([...PLAN_KEYS, 'start', 'until', 'mode'].map((key) => [key, p[key]]));
+  }
+  const validTx = (t) => t && typeof t === 'object' && ['in', 'out'].includes(t.type)
+    && Number.isSafeInteger(t.amount) && t.amount > 0
+    && validDate(t.date);
+  function clean(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.txs)) throw new Error('bukan data Sisaku');
+    const txs = raw.txs.filter(validTx).map((t) => {
+      const cats = t.type === 'in' ? L.IN : L.OUT;
+      const extra = t.type === 'out' && t.extra === true && t.cat !== 'tabungan';
+      const cover = {};
+      if (extra) for (const key of ['cadangan', 'senang', 'tabungan', 'simpanan', 'makan']) { const n = t.cover?.[key]; if (Number.isSafeInteger(n) && n > 0) cover[key] = n; }
+      return {
+        ...(extra ? { extra, cover: L.trimCover(cover, t.amount), ...(t.reset === true ? { reset: true } : {}) } : {}),
+        id: crypto.randomUUID(), type: t.type, amount: t.amount, date: t.date,
+        cat: Object.hasOwn(cats, t.cat) ? t.cat : (t.type === 'in' ? 'lainin' : 'lain'), note: String(t.note || '').slice(0, 80),
+      };
+    });
+    const settings = { ...DEFAULTS };
+    for (const k of Object.keys(DEFAULTS)) if (Number.isSafeInteger(raw.settings?.[k]) && raw.settings[k] >= 0) settings[k] = raw.settings[k];
+    return { txs, settings, plan: cleanPlan(raw.plan), demo: raw.demo === true, dropped: raw.txs.length - txs.length };
+  }
+  function problem(text) { $('problem').textContent = text; $('problem').hidden = !text; }
+
+  let state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+  const stored = localStorage.getItem(KEY);
+  if (stored) {
+    try { state = clean(JSON.parse(stored)); } catch {
+      // Jangan menimpa data yang tidak terbaca; simpan salinannya.
+      localStorage.setItem(`${KEY}-rusak`, stored);
+      problem('Catatan lama tidak bisa dibaca. Salinannya disimpan di browser. Kalau punya file cadangan, pulihkan lewat Pengaturan.');
+    }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ txs: state.txs, settings: state.settings, plan: state.plan, demo: state.demo })); } catch {
+      problem('Catatan gagal disimpan karena penyimpanan browser penuh atau diblokir. Unduh cadangan lewat Pengaturan.');
+    }
+  }
+
+  if (state.plan) save(); // rencana versi lama langsung tersimpan dalam bentuk baru
+  let month = today().slice(0, 7);
+  let filter = null;
+  let market = null;
+
+  // ---------- Beranda ----------
+  function renderHero() {
+    const s = L.summary(state.txs, state.settings, today(), state.plan);
+    $('balance').textContent = L.rp(s.balance);
+    if (!s.active) {
+      $('today').innerHTML = `<p>${state.plan ? `Rencanamu selesai pada ${L.longDate(state.plan.until)}. Buat yang baru untuk melihat jatah harian.` : 'Isi danamu dan pilih harus cukup sampai kapan. Jatah harianmu langsung dihitung.'}</p>`;
+      return;
+    }
+    const span = `Harus cukup sampai ${L.longDate(s.until)}, ${s.daysLeft === 1 ? 'hari ini hari terakhir' : `${s.daysLeft} hari lagi`}.`;
+    if (s.avail <= 0) { $('today').innerHTML = `<p>${s.balance < 0 ? 'Catatanmu minus.' : s.balance === 0 ? 'Belum ada uang yang tercatat.' : 'Uangmu terpakai semua untuk tagihan dan target tabungan.'} ${span}</p>`; return; }
+    const left = s.safeDaily - s.todaySpent;
+    const down = (n) => L.rp(Math.floor(n / 1000) * 1000);
+    $('today').innerHTML = `<div class="today-row"><b>${left >= 0 ? `Hari ini masih ${down(left)}` : `Hari ini lewat ${L.rp(-left)}`}</b><span>dari jatah ${down(s.safeDaily)}</span></div>
+      <div class="day-bar"><i style="width:${Math.min(100, (s.todaySpent / s.safeDaily) * 100)}%"></i></div>
+      <p>${span}${s.billsLeft ? ` Sudah disisihkan ${L.rp(s.billsLeft)} untuk tagihan${s.savingLeft ? ` dan ${L.rp(s.savingLeft)} untuk ditabung` : ''}.` : s.savingLeft ? ` Sudah disisihkan ${L.rp(s.savingLeft)} untuk ditabung.` : ''}</p>`;
+  }
+
+  const outTiles = () => Object.keys(TILE).map((c) => `<button type="button" class="tile" data-add="${c}">${badge(c, 'out')}${TILE[c]}</button>`).join('');
+  const inTile = '<button type="button" class="tile wide" data-add="in"><span class="badge k-in">' + icon('masuk') + '</span>Uang masuk</button>';
+  function renderQuick() {
+    $('tiles').innerHTML = outTiles() + inTile;
+    $('surprise').innerHTML = surpriseBtn; $('surprise').firstElementChild.onclick = openSurprise;
+    const favs = L.favorites(state.txs, today());
+    $('favorites').innerHTML = favs.length ? `<p class="fav-title">Ulangi dengan sekali ketuk</p><div class="favs">${favs.map((f, i) => `<button type="button" class="fav" data-fav="${i}">${badge(f.cat, 'out')}<span>${esc(f.note || TILE[f.cat])} ${L.short(f.amount)}</span></button>`).join('')}</div>` : '';
+    $('favorites').querySelectorAll('[data-fav]').forEach((b) => { b.onclick = () => { const f = favs[b.dataset.fav]; addTx({ type: 'out', cat: f.cat, amount: f.amount, note: f.note, date: today() }); }; });
+  }
+
+  function envRows(list) {
+    return list.map((e) => {
+      const left = e.budget - e.spent; const over = left < 0;
+      const daily = ['makan', 'transport', 'senang'].includes(e.key) && left > 0 && e.daysLeft > 0 ? `, ${L.rp(Math.floor(left / e.daysLeft / 500) * 500)} per hari` : '';
+      const text = e.key === 'tabungan' ? (left > 0 ? `Kurang ${L.rp(left)}` : 'Tercapai') : over ? `Lewat ${L.rp(-left)}` : `Sisa ${L.rp(left)}`;
+      return `<div class="env ${over && e.key !== 'tabungan' ? 'over' : ''}">${badge(e.key, 'out', true)}<div><div class="env-line"><b>${esc(e.name)}</b><span>${text}</span></div>
+        <div class="meter"><i style="width:${e.budget ? Math.min(100, (e.spent / e.budget) * 100) : 100}%"></i></div>
+        <p class="sub">${L.rp(e.spent)} dari ${L.rp(e.budget)}${daily}</p></div></div>`;
+    }).join('');
+  }
+
+  const shiftMonth = (m, n) => { const d = L.parse(`${m}-01`); d.setMonth(d.getMonth() + n); return L.iso(d).slice(0, 7); };
+  const monthName = (m) => L.parse(`${m}-01`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+  function renderMonths() {
+    document.querySelectorAll('[data-months]').forEach((el) => {
+      if (!el.innerHTML) {
+        el.innerHTML = `<button type="button" class="round" aria-label="Bulan sebelumnya">${icon('back')}</button><span aria-live="polite"></span><button type="button" class="round" aria-label="Bulan berikutnya">${icon('next')}</button>`;
+        const [a, b] = el.querySelectorAll('button');
+        a.onclick = () => setMonth(shiftMonth(month, -1)); b.onclick = () => setMonth(shiftMonth(month, 1));
+      }
+      el.querySelector('span').textContent = monthName(month);
+      el.lastElementChild.disabled = month >= today().slice(0, 7);
+    });
+  }
+  function setMonth(m) { month = m; filter = null; renderMonths(); renderWhere(); renderHistory(); }
+
+  function renderWhere() {
+    const { total, rows } = L.byCategory(state.txs, month);
+    if (!rows.length) { $('where').innerHTML = `<p class="empty">Belum ada pengeluaran di ${monthName(month)}.</p>`; return; }
+    // Bulan berjalan dibandingkan dengan tanggal yang sama bulan lalu supaya adil.
+    const prevMonth = shiftMonth(month, -1); const isCurrent = month === today().slice(0, 7);
+    const limit = isCurrent ? today().slice(8) : '31';
+    const prev = L.sum(state.txs.filter((t) => L.isSpend(t) && t.date.startsWith(prevMonth) && t.date.slice(8) <= limit));
+    const R = 17.5; const C = 2 * Math.PI * R; const gap = rows.length > 1 ? 0.45 : 0; let at = 0;
+    const arcs = rows.map((r) => {
+      const len = r.share * C; const seg = `<circle cx="21" cy="21" r="${R}" data-seg="${r.cat}" stroke="var(--c-${r.cat})" stroke-dasharray="${Math.max(len - gap, 0.15)} ${C}" stroke-dashoffset="${-at}"/>`;
+      at += len; return seg;
+    }).join('');
+    $('where').innerHTML = `<div class="donut"><svg viewBox="0 0 42 42" aria-hidden="true">${arcs}</svg><div><small></small><b></b></div></div>
+      ${prev ? `<p class="compare">${L.rp(Math.abs(total - prev))} ${total >= prev ? 'lebih banyak' : 'lebih sedikit'} dari ${isCurrent ? 'tanggal yang sama ' : ''}bulan sebelumnya</p>` : ''}
+      ${rows.map((r) => `<button type="button" class="item" data-cat="${r.cat}">${badge(r.cat, 'out', true)}<span><b>${esc(r.name)}</b><small>${r.count} kali, ${L.pct(r.share * 100, 0)}</small></span><span>${L.rp(r.amount)}</span></button>`).join('')}`;
+    const mid = $('where').querySelector('.donut div');
+    const focus = (cat) => {
+      const r = rows.find((x) => x.cat === cat);
+      mid.innerHTML = `<small>${r ? esc(TILE[r.cat]) : 'Total keluar'}</small><b>${L.rp(r ? r.amount : total)}</b>`;
+      $('where').querySelectorAll('circle').forEach((c) => c.classList.toggle('dim', !!r && c.dataset.seg !== cat));
+    };
+    focus();
+    $('where').querySelectorAll('[data-seg], [data-cat]').forEach((el) => {
+      const cat = el.dataset.seg || el.dataset.cat;
+      el.onpointerenter = () => focus(cat); el.onpointerleave = (e) => { if (e.pointerType === 'mouse') focus(); };
+      el.onclick = el.dataset.seg ? () => focus(cat) : () => { filter = cat; renderHistory(); location.hash = 'riwayat'; };
+    });
+  }
+
+  const tipList = (tips) => tips.map((t) => `<article class="tip">${ICON[t.tone]}<div><h3>${esc(t.title)}</h3><p>${esc(t.body)}</p></div></article>`).join('');
+  function renderAdvice() {
+    const tips = L.advise(state.txs, state.settings, today(), state.plan);
+    $('advice').innerHTML = tips.length ? tipList(tips)
+      : `<p class="empty">${state.txs.length ? 'Belum ada yang perlu diubah. Belanjamu sejalan dengan uang yang tersedia.' : 'Saran muncul dari catatanmu sendiri: kebiasaan jajan, belanja akhir pekan, dan apakah danamu cukup sampai tanggal yang kamu pilih.'}</p>`;
+    const r = L.readiness(state.txs, state.settings, today(), state.plan);
+    $('ready-message').textContent = r.message;
+    $('ready-steps').innerHTML = r.steps.map((s) => `<li>${s.ok ? ICON.good : ICON.open}<div><h3>${esc(s.title)}</h3><p>${esc(s.body)}</p></div></li>`).join('');
+  }
+
+  // ---------- Riwayat ----------
+  function renderHistory() {
+    const list = state.txs.filter((t) => t.date.startsWith(month) && (!filter || (filter === 'tabungan' ? isSaving(t) : t.type === 'out' && t.cat === filter)));
+    $('clear-filter').hidden = !filter;
+    if (filter) $('clear-filter').textContent = `Hanya ${filter === 'tabungan' ? 'Tabungan' : TILE[filter]}. Tampilkan semua`;
+    if (!list.length) { $('history').innerHTML = `<p class="empty">Belum ada catatan di ${monthName(month)}. Ketuk Catat untuk menambah.</p>`; return; }
+    const days = {};
+    list.forEach((t) => (days[t.date] ||= []).push(t));
+    $('history').innerHTML = `<p class="hint">Ketuk catatan untuk mengubah atau menghapusnya.</p>${Object.keys(days).sort().reverse().map((d) => {
+      const name = d === today() ? 'Hari ini' : d === L.addDays(today(), -1) ? 'Kemarin' : L.parse(d).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' });
+      return `<div class="day"><h3>${name}</h3>${days[d].slice().reverse().map((t) => {
+        const cat = catsOf(t.type)[t.cat].name;
+        const info = [t.note && cat, t.extra && 'tak terduga', t.cover?.simpanan && `${L.rp(t.cover.simpanan)} dari tabungan`].filter(Boolean).join(', ');
+        return `<button type="button" class="item" data-edit="${t.id}">${badge(t.cat, t.type, true)}<span><b>${esc(t.note || cat)}</b>${info ? `<small>${esc(info)}</small>` : ''}</span><span>${t.type === 'in' ? '+' : '−'}${L.rp(t.amount)}</span></button>`;
+      }).join('')}</div>`;
+    }).join('')}`;
+  }
+
+  // ---------- Rencana ----------
+  const planParts = (plan, txs) => { const p = L.adjustedPlan(plan, txs); return [...Object.entries(p.budgets).map(([k, v]) => ({ k, name: L.GROUPS[k].name, v })), { k: 'cadangan', name: 'Cadangan', v: p.cadangan }, { k: 'kejutan', name: 'Tak terduga', v: p.shock }].filter((x) => x.v > 0); };
+  const range = (a) => `${L.longDate(a.start)} sampai ${L.longDate(a.until)} (${L.planDays(a)} hari)`;
+  function planDetail(plan, txs = []) {
+    const parts = planParts(plan, txs); const p = L.adjustedPlan(plan, txs);
+    const kos = plan.kos * plan.kosTimes; const kuota = plan.kuota * plan.kuotaTimes;
+    const per = {
+      makan: `${L.rp(plan.pagi + plan.siang + plan.malam)} per hari, ${p.days} hari${p.cut.makan ? `, dihemat ${L.rp(p.cut.makan)}` : ''}`,
+      transport: plan.mode === 'motor' ? `Bensin ${L.rp(plan.ride)}, ${p.rides} kali isi` : `${L.rp(plan.ride)} sehari, ${p.rides} hari`,
+      tagihan: [kos && `Kos ${plan.kosTimes} kali bayar`, kuota && `${kos ? 'kuota' : 'Kuota'} ${plan.kuotaTimes} kali beli`].filter(Boolean).join(', '),
+      kebutuhan: 'Sabun, laundry, fotokopi', tabungan: 'Dipisahkan di awal', cadangan: 'Untuk hal mendadak', kejutan: 'Sudah dipakai, pos lain dikurangi',
+      senang: p.budgets.senang / p.days >= 500 ? `Sekitar ${L.rp(Math.floor(p.budgets.senang / p.days / 500) * 500)} per hari` : 'Untuk sekali-sekali',
+    };
+    const total = parts.reduce((t, x) => t + x.v, 0);
+    return `<p class="sub">${range(plan)}</p><p class="total">${p.left < 0 ? `Biayanya ${L.rp(p.needs)}, kurang <b>${L.rp(-p.left)}</b> dari danamu ${L.rp(plan.fund)}.` : `Dari ${L.rp(plan.fund)}, biayanya ${L.rp(p.needs)}. Sisanya <b>${L.rp(p.left)}</b>${p.left && !p.shock ? ' sudah dibagi' : ''}.`}${p.shock ? ` Pengeluaran tak terduga memakai ${L.rp(p.shock)}${p.over ? `, dan <b>${L.rp(p.over)}</b> belum tertutup` : ', dan pos lain sudah disesuaikan'}.` : ''}</p>
+      <div class="split" aria-hidden="true">${parts.map((x) => `<i class="k-${x.k}" style="flex:${x.v / total}"></i>`).join('')}</div>
+      ${parts.map((x) => `<div class="item">${['cadangan', 'kejutan'].includes(x.k) ? `<span class="badge small k-${x.k}">${icon(x.k === 'kejutan' ? 'kejutan' : 'plus')}</span>` : badge(x.k, 'out', true)}<span><b>${x.name}</b><small>${per[x.k]}</small></span><span>${L.rp(x.v)}</span></div>`).join('')}`;
+  }
+  function renderPlan() {
+    const plan = state.plan; const active = L.isActive(plan, today());
+    $('invite').hidden = active; $('savings').classList.toggle('o1', !active); $('env-card').hidden = !active; $('load-demo').hidden = state.txs.length > 0;
+    const box = $('rencana');
+    if (!plan) {
+      box.innerHTML = `<section class="invite"><div><h2>Danamu cukup sampai kapan?</h2><p>Isi dana yang kamu punya dan pilih tanggal akhirnya, bebas berapa hari pun. Ketuk harga makan, transportasi, dan kos di tempatmu, lalu Sisaku menghitung sisanya.</p></div><div class="invite-actions"><button type="button" class="primary" data-new>Buat rencana</button></div></section>`;
+    } else {
+      const env = L.envelopes(state.txs, plan, today());
+      $('env-title').textContent = `Jatah sampai ${L.longDate(plan.until)}`;
+      $('env-home').innerHTML = envRows(env);
+      box.innerHTML = `${active ? '' : `<section class="invite"><div><h2>Rencana ini sudah selesai</h2><p>Harga yang pernah kamu isi masih tersimpan. Tinggal isi dana dan tanggal yang baru.</p></div><div class="invite-actions"><button type="button" class="primary" data-new>Buat rencana baru</button></div></section>`}
+        <section class="card"><div class="head"><h2>Pembagian dana</h2>${active ? '<button type="button" class="plain" data-edit-plan>Ubah rencana</button>' : ''}</div>${planDetail(plan, state.txs)}
+        ${active ? '<button type="button" class="soft full" data-surprise style="margin-top:14px">Ada pengeluaran tak terduga</button><button type="button" class="soft full" data-new style="margin-top:8px">Mulai rencana baru</button>' : ''}</section>
+        <div class="view one"><section class="card"><h2>Terpakai sejak ${L.longDate(plan.start)}</h2>${envRows(env)}</section>
+        <section class="card"><h2>Saran dari harga di tempatmu</h2>${tipList(L.planTips(plan, state.txs))}</section></div>`;
+    }
+    box.querySelectorAll('[data-surprise]').forEach((b) => { b.onclick = openSurprise; });
+    box.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => openPlanner(false); });
+    box.querySelectorAll('[data-edit-plan]').forEach((b) => { b.onclick = () => openPlanner(true); });
+  }
+
+  function render() {
+    $('demo-bar').hidden = !state.demo;
+    renderHero(); renderSavings(); renderQuick(); renderPlan(); renderMonths(); renderWhere(); renderAdvice(); renderHistory();
+  }
+
+  // ---------- Berpindah halaman ----------
+  const VIEWS = { beranda: 'Beranda', rencana: 'Rencana', pasar: 'Pasar', riwayat: 'Riwayat' };
+  function route(first) {
+    const name = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'beranda';
+    if (name !== 'riwayat' && filter) { filter = null; renderHistory(); }
+    Object.keys(VIEWS).forEach((v) => { $(v).hidden = v !== name; });
+    document.querySelectorAll('.tabs a').forEach((a) => { if (a.hash === `#${name}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    $('view-title').textContent = VIEWS[name];
+    if (first !== true) { scrollTo(0, 0); $('view-title').focus({ preventScroll: true }); }
+    if (name === 'pasar') drawCharts();
+  }
+
+  // ---------- Pasar ----------
+  const shortDate = (d) => L.parse(d).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  const when = (q) => (q.date === today() ? 'Data hari ini' : `Data terakhir ${L.parse(q.date).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}`);
+  const move = (p) => (p == null ? 'perubahan harian tidak tersedia' : Math.abs(p) < 0.005 ? 'tidak berubah' : `${p > 0 ? '▲ naik' : '▼ turun'} ${L.pct(p)}`);
+  function sinceText(points, thing) {
+    if (points.length < 2) return '';
+    const a = points[0]; const b = points[points.length - 1];
+    return `Contoh: Rp\u00a0100.000 yang mengikuti ${thing} sejak ${L.longDate(a.d)} menjadi sekitar ${L.rp((100000 * b.v) / a.v)}, belum termasuk biaya.`;
+  }
+
+  function lineChart(el, points, tick, full) {
+    const W = el.clientWidth; const H = 150; const left = 58; const right = 10; const top = 10; const bottom = 24;
+    if (!W) return;
+    const vals = points.map((p) => p.v);
+    const lo = Math.min(...vals); const hi = Math.max(...vals);
+    const rough = (hi - lo || hi * 0.01) / 3; const mag = 10 ** Math.floor(Math.log10(rough));
+    const step = [1, 2, 5, 10].map((k) => k * mag).find((s) => s >= rough);
+    const y0 = Math.floor(lo / step) * step; const y1 = Math.max(Math.ceil(hi / step) * step, y0 + step);
+    const x = (i) => left + (i / (points.length - 1)) * (W - left - right);
+    const y = (v) => top + (1 - (v - y0) / (y1 - y0)) * (H - top - bottom);
+    let grid = '';
+    for (let v = y0; v <= y1 + step / 2; v += step) grid += `<line class="grid" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${tick(v)}</text>`;
+    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join('');
+    const last = points.length - 1;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Grafik ${shortDate(points[0].d)} sampai ${shortDate(points[last].d)}, dari ${full(points[0].v)} ke ${full(points[last].v)}. Tombol panah kiri dan kanan untuk membaca tiap hari.">
+      ${grid}<path class="area" d="${path}L${x(last)} ${H - bottom}L${left} ${H - bottom}Z"/><path class="line" d="${path}"/>
+      <text x="${left}" y="${H - 5}">${shortDate(points[0].d)}</text><text x="${W - right}" y="${H - 5}" text-anchor="end">${shortDate(points[last].d)}</text>
+      <line class="cross" y1="${top}" y2="${H - bottom}" visibility="hidden"/><circle class="dot" r="5" cx="${x(last)}" cy="${y(points[last].v)}"/></svg><div class="tooltip" hidden></div>`;
+    const svg = el.firstElementChild; const tip = el.lastElementChild; const dot = svg.querySelector('.dot'); const cross = svg.querySelector('.cross');
+    let at = last;
+    const show = (i) => {
+      at = Math.max(0, Math.min(last, i));
+      dot.setAttribute('cx', x(at)); dot.setAttribute('cy', y(points[at].v));
+      cross.setAttribute('x1', x(at)); cross.setAttribute('x2', x(at)); cross.setAttribute('visibility', 'visible');
+      tip.textContent = `${shortDate(points[at].d)}: ${full(points[at].v)}`; tip.hidden = false;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = `${Math.max(half, Math.min(W - half, x(at)))}px`;
+      // Pindah ke bawah kalau garisnya ada di balik tooltip.
+      tip.style.top = y(points[at].v) < 45 ? `${H - bottom - 34}px` : '0';
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); at = last; dot.setAttribute('cx', x(last)); dot.setAttribute('cy', y(points[last].v)); };
+    svg.onpointermove = (e) => show(Math.round(((e.clientX - svg.getBoundingClientRect().left - left) / (W - left - right)) * last));
+    svg.onpointerdown = svg.onpointermove;
+    svg.onpointerleave = hide; svg.onblur = hide; svg.onfocus = () => { if (svg.matches(':focus-visible')) show(last); };
+    svg.onkeydown = (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(at + d); } };
+  }
+
+  const plain = (v) => v.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+  const juta = (v) => `${(v / 1e6).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} jt`;
+  let charts = [];
+  const drawCharts = () => charts.forEach((c) => { const el = $(c.id); if (el) lineChart(el, c.points, c.tick, c.full); });
+  const tableOf = (points, full) => `<details><summary>Lihat angka harian</summary><table><tr><th scope="col">Tanggal</th><th scope="col">Nilai</th></tr>${points.slice().reverse().map((p) => `<tr><td>${shortDate(p.d)}</td><td>${full(p.v)}</td></tr>`).join('')}</table></details>`;
+
+  function quote({ id, name, price, unit, q, moveText, points, movePoints = points, tick, full, explain, thing }) {
+    if (points.length > 1) charts.push({ id, points, tick, full });
+    return `<article class="quote"><h3>${name}</h3><p class="price">${price} <small>${unit}</small></p><p>${moveText}</p>
+      <p class="sub">${when(q)}, ${esc(q.source)}${q.stale ? '. Sumber sedang tidak bisa dihubungi, ini data simpanan' : ''}</p>
+      ${points.length > 1 ? `<div class="chart" id="${id}"></div>` : ''}<p>${explain} ${L.describeMove(movePoints, q.changePct)} ${sinceText(points, thing)}</p>
+      ${points.length > 1 ? tableOf(points, full) : ''}</article>`;
+  }
+
+  function renderMarket() {
+    charts = [];
+    const { ihsg, gold, usdidr } = market.items;
+    const g = L.goldInRupiah(gold, usdidr);
+    const missing = (name) => `<article class="quote"><h3>${name}</h3><p class="empty">Data belum bisa diambil. Periksa koneksi internet, lalu tekan Muat ulang.</p></article>`;
+    const a = ihsg ? quote({
+      id: 'chart-ihsg', name: 'Saham Indonesia (IHSG)', price: ihsg.price.toLocaleString('id-ID', { maximumFractionDigits: 1 }), unit: 'poin', q: ihsg,
+      moveText: move(ihsg.changePct), points: ihsg.points, tick: plain, full: plain, thing: 'IHSG',
+      explain: 'IHSG merangkum harga saham di Bursa Efek Indonesia.',
+    }) : missing('Saham Indonesia (IHSG)');
+    const b = g ? quote({
+      id: 'chart-gold', name: 'Emas dunia', price: L.rp(g.price), unit: 'per gram', q: gold,
+      moveText: gold.changePct == null ? move(null) : `${move(gold.changePct)} dalam dolar`, points: g.points, movePoints: gold.points, tick: juta, full: L.rp, thing: 'harga ini',
+      explain: 'Harga emas dunia yang dirupiahkan. Harga emas batangan di toko biasanya lebih tinggi, dan harga jual kembalinya lebih rendah.',
+    }) : missing('Emas dunia');
+    const fx = usdidr ? `<p class="sub" style="padding-top:12px">Kurs ${L.rp(usdidr.price)} per dolar AS. Saat rupiah melemah, harga emas dalam rupiah ikut naik.</p>` : '';
+    $('market').innerHTML = `<div class="quotes">${a}${b}</div>${fx}`;
+    drawCharts();
+  }
+
+  // Tanpa server Sisaku (di HP), emas dan kurs diambil langsung. Sumber ini hanya punya harga terakhir, tanpa grafik.
+  async function directMarket() {
+    const get = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+    const [gold, fx] = await Promise.allSettled([get('https://api.gold-api.com/price/XAU'), get('https://open.er-api.com/v6/latest/USD')]);
+    // IHSG tidak punya sumber langsung, jadi pakai data terakhir yang pernah tersimpan.
+    const items = { ihsg: savedMarket()?.items.ihsg || null, gold: null, usdidr: null };
+    if (gold.value?.price > 0) items.gold = { price: gold.value.price, changePct: null, points: [], date: String(gold.value.updatedAt).slice(0, 10), source: 'gold-api.com' };
+    if (fx.value?.rates?.IDR > 0) items.usdidr = { price: fx.value.rates.IDR, changePct: null, points: [], date: new Date(fx.value.time_last_update_unix * 1000).toISOString().slice(0, 10), source: 'exchangerate-api.com' };
+    if (!items.gold && !items.usdidr) throw new Error('semua sumber gagal');
+    return { items };
+  }
+  async function fetchMarket() {
+    // Di komputer data datang dari server.ps1; di alamat internet dari market.json yang diperbarui GitHub Actions.
+    try {
+      const r = await fetch(isLocal ? 'api/market' : 'market.json', { cache: 'no-cache', signal: AbortSignal.timeout(isLocal ? 60000 : 15000) });
+      if (!r.ok) throw new Error(String(r.status));
+      return await r.json();
+    } catch { return directMarket(); }
+  }
+  const MARKET_KEY = `${KEY}-pasar`;
+  // Data terakhir disimpan supaya halaman Pasar tetap berisi saat offline.
+  function savedMarket() {
+    try { const m = JSON.parse(localStorage.getItem(MARKET_KEY)); Object.values(m.items).forEach((q) => { if (q) q.stale = true; }); return m; } catch { return null; }
+  }
+  async function loadMarket() {
+    const btn = $('refresh-market');
+    btn.disabled = true; btn.textContent = 'Memuat…';
+    if (!market) $('market').innerHTML = $('market-mini').innerHTML = '<p class="empty">Mengambil data pasar…</p>';
+    try {
+      market = await fetchMarket();
+      try { localStorage.setItem(MARKET_KEY, JSON.stringify(market)); } catch { /* penyimpanan penuh; tidak penting untuk pasar */ }
+      renderMarket(); renderMini();
+    } catch {
+      if (!market && (market = savedMarket())) { renderMarket(); renderMini(); } else if (!market) $('market').innerHTML = '<p class="empty">Data pasar belum bisa diambil. Pastikan internet tersambung, lalu tekan Muat ulang. Catatan keuanganmu tetap bisa dipakai.</p>';
+      else toast('Data pasar gagal dimuat ulang. Yang tampil masih data sebelumnya.');
+    }
+    if (!market) renderMini();
+    btn.disabled = false; btn.textContent = 'Muat ulang';
+  }
+
+  // Kartu kecil di Beranda; rinciannya di halaman Pasar.
+  function renderMini() {
+    if (!market) { $('market-mini').innerHTML = '<p class="empty">Data pasar belum bisa diambil. Catatanmu tetap bisa dipakai.</p>'; return; }
+    const { ihsg, gold, usdidr } = market.items; const g = L.goldInRupiah(gold, usdidr);
+    const spark = (pts) => {
+      if (pts.length < 2) return '';
+      const v = pts.map((p) => p.v); const lo = Math.min(...v); const span = Math.max(...v) - lo || 1;
+      return `<svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true"><path class="line" d="${v.map((y, i) => `${i ? 'L' : 'M'}${((i / (v.length - 1)) * 100).toFixed(1)} ${(42 - ((y - lo) / span) * 40).toFixed(1)}`).join('')}"/></svg>`;
+    };
+    const card = (name, value, q, pts, extra) => `<a class="mini" href="#pasar">${name}<b>${value}</b>${spark(pts)}<small>${move(q.changePct)}${q.changePct == null ? '' : extra}</small><small>${q.date === today() ? 'Hari ini' : `Data ${shortDate(q.date)}`}</small></a>`;
+    const none = (name) => `<div class="mini">${name}<small>Data belum tersedia</small></div>`;
+    $('market-mini').innerHTML = `<div class="minis">${ihsg ? card('Saham (IHSG)', ihsg.price.toLocaleString('id-ID', { maximumFractionDigits: 1 }), ihsg, ihsg.points, '') : none('Saham (IHSG)')}${g ? card('Emas per gram', L.rp(g.price), gold, g.points, ' (dolar)') : none('Emas per gram')}</div>`;
+  }
+
+  // ---------- Pemberitahuan dan urungkan ----------
+  let toastTimer;
+  function snapshot() { const old = structuredClone(state); return () => { state = old; save(); render(); }; }
+  function toast(text, undo) {
+    const el = $('toast'); const btn = el.querySelector('button');
+    el.querySelector('span').textContent = text; btn.hidden = !undo; el.hidden = false;
+    btn.onclick = () => { undo(); el.hidden = true; };
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 7000);
+  }
+  function addTx(t) {
+    const undo = snapshot(); const wasDemo = state.demo;
+    // Catatan asli pertama menggantikan data contoh, supaya tidak tercampur.
+    if (wasDemo) state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+    const tx = { id: crypto.randomUUID(), ...t };
+    state.txs.push(tx);
+    month = t.date.slice(0, 7); filter = null;
+    save(); render();
+    toast(wasDemo ? 'Data contoh dihapus, catatan pertamamu disimpan.' : `${t.note || catsOf(t.type)[t.cat].name} ${L.rp(t.amount)} disimpan.`, undo);
+    if (L.isSurprise(tx, state.txs, state.settings, today(), state.plan)) openCover(tx, true);
+  }
+
+  // ---------- Lembar nominal: pilihan cepat dan tombol angka ----------
+  const closeBtn = `<button type="button" class="round" data-close aria-label="Tutup">${icon('close')}</button>`;
+  // o: { title, badge, chips, amount, zero, cta, date, note, cats, type, cat, instant, onSave, onDelete, onType }
+  function openSheet(o) {
+    const el = $('sheet');
+    let amount = o.amount || 0; let date = o.date; let cat = o.cat;
+    el.innerHTML = `<div class="sheet-head">${o.badge || ''}<h2 id="sheet-title">${esc(o.title)}</h2>${closeBtn}</div>
+      ${o.cats ? `<div class="row-chips" data-cats></div>` : ''}
+      ${date ? `<div class="row-chips" data-dates></div>` : ''}
+      ${o.chips?.length ? `${o.instant ? '<p class="hint">Ketuk nominal, langsung tersimpan.</p>' : ''}<div class="chips" data-chips></div>` : ''}
+      <p class="typed" aria-live="polite"></p>
+      <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '000', 0].map((k) => `<button type="button" data-key="${k}">${k}</button>`).join('')}<button type="button" data-key="del" aria-label="Hapus angka terakhir">${icon('erase')}</button></div>
+      ${o.note === undefined ? '' : `<label class="field"><span>Keterangan (boleh kosong)</span><input maxlength="80" autocomplete="off" data-note value="${esc(o.note)}"></label>`}
+      <p class="error" role="alert" hidden></p>
+      <button type="button" class="primary full" data-save>${o.cta || 'Simpan'}</button>
+      ${o.onDelete ? '<button type="button" class="soft full danger" data-delete style="margin-top:8px">Hapus catatan</button>' : ''}`;
+    const q = (s) => el.querySelector(s);
+    const done = (value) => {
+      if (!value && !o.zero) { q('.error').textContent = 'Pilih atau ketuk nominalnya dulu.'; q('.error').hidden = false; return; }
+      const max = o.max;
+      if (max !== undefined && value > max) { q('.error').textContent = `Tabunganmu ${L.rp(max)}. Pilih nominal yang lebih kecil.`; q('.error').hidden = false; return; }
+      el.close(); o.onSave({ amount: value, date, cat, note: q('[data-note]')?.value.trim() ?? '' });
+    };
+    const drawAmount = () => {
+      q('.typed').textContent = L.rp(amount); q('.typed').classList.toggle('zero', !amount);
+      el.querySelectorAll('[data-amt]').forEach((c) => c.setAttribute('aria-pressed', !o.instant && Number(c.dataset.amt) === amount));
+      if (amount) q('.error').hidden = true;
+    };
+    const drawChips = () => {
+      if (!q('[data-chips]')) return;
+      const list = typeof o.chips === 'function' ? o.chips(cat) : o.chips;
+      q('[data-chips]').innerHTML = list.map((n) => `<button type="button" class="chip" data-amt="${n}">${n ? L.short(n) : 'Tidak ada'}</button>`).join('');
+      drawAmount();
+    };
+    const drawDates = () => {
+      if (!date) return;
+      const y = L.addDays(today(), -1); const other = date !== today() && date !== y;
+      q('[data-dates]').innerHTML = `<button type="button" class="chip" data-d="${today()}" aria-pressed="${date === today()}">Hari ini</button><button type="button" class="chip" data-d="${y}" aria-pressed="${date === y}">Kemarin</button>
+        <label class="chip date-pick" ${other ? 'style="background:var(--sun);color:var(--sun-ink)"' : ''}>${other ? L.longDate(date) : 'Tanggal lain'}<input type="date" aria-label="Tanggal lain" max="${today()}" value="${date}"></label>`;
+      const input = q('[type=date]');
+      input.onclick = () => { try { input.showPicker(); } catch { /* browser lama membuka sendiri */ } };
+      input.onchange = () => { if (input.value && input.value <= today()) date = input.value; drawDates(); };
+    };
+    const drawCats = () => {
+      if (o.cats) q('[data-cats]').innerHTML = o.cats.map((c) => `<button type="button" class="chip" data-c="${c}" aria-pressed="${c === cat}">${esc(o.type === 'in' ? L.IN[c].name : TILE[c])}</button>`).join('');
+    };
+    drawCats(); drawDates(); drawChips(); drawAmount();
+    const key = (k) => {
+      const next = k === 'del' ? Math.floor(amount / 10) : k === '000' ? amount * 1000 : amount * 10 + Number(k);
+      if (next <= 9999999999) amount = next;
+      drawAmount();
+    };
+    el.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) { if (e.target === el) el.close(); return; }
+      const d = b.dataset;
+      if (d.key) key(d.key);
+      else if (d.amt !== undefined) { if (o.instant) done(Number(d.amt)); else { amount = Number(d.amt); drawAmount(); } }
+      else if (d.d) { date = d.d; drawDates(); q(`[data-d="${date}"]`).focus(); }
+      else if (d.c) { cat = d.c; drawCats(); if (typeof o.chips === 'function') drawChips(); q(`[data-c="${cat}"]`).focus(); }
+      else if ('save' in d) done(amount);
+      else if ('delete' in d) { el.close(); o.onDelete(); }
+      else if ('close' in d) el.close();
+    };
+    // Papan ketik tetap bisa dipakai di laptop.
+    el.onkeydown = (e) => {
+      if (e.target.matches('input') || e.ctrlKey || e.metaKey) return;
+      if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del');
+      else if (e.key === 'Enter' && amount && !e.target.closest('button:not([data-key])')) { e.preventDefault(); done(amount); }
+    };
+    if (!el.open) el.showModal();
+    el.scrollTop = 0;
+  }
+
+  const surpriseBtn = `<button type="button" class="surprise" data-surprise>${icon('kejutan')}<span>Pengeluaran tak terduga<small>Lihat dampaknya, lalu sesuaikan rencana</small></span>${icon('next')}</button>`;
+  function openAdd(cat) {
+    const el = $('sheet');
+    if (!cat) {
+      el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">Catat apa?</h2>${closeBtn}</div><div class="tiles">${outTiles()}${inTile}</div>${surpriseBtn}`;
+      el.onkeydown = null;
+      el.onclick = (e) => { const b = e.target.closest('button'); if (e.target === el || (b && 'close' in b.dataset)) el.close(); else if (b && 'surprise' in b.dataset) openSurprise(); else if (b) openAdd(b.dataset.add); };
+      if (!el.open) el.showModal();
+      return;
+    }
+    // Selama data contoh tampil, pilihan nominal jangan mengikuti data contoh.
+    const src = state.demo ? { txs: [], plan: null } : state;
+    if (cat === 'in') {
+      openSheet({ title: 'Uang masuk', badge: `<span class="badge small k-in">${icon('masuk')}</span>`, type: 'in', cats: Object.keys(L.IN), cat: 'ortu', chips: (c) => L.amountsFor(c, src.txs, src.plan), date: today(), instant: true, onSave: (v) => addTx({ type: 'in', ...v }) });
+    } else {
+      openSheet({ title: L.OUT[cat].name, badge: badge(cat, 'out', true), cat, chips: L.amountsFor(cat, src.txs, src.plan), date: today(), instant: true, onSave: (v) => addTx({ type: 'out', ...v }) });
+    }
+  }
+  function openEdit(id) {
+    const t = state.txs.find((x) => x.id === id);
+    openSheet({
+      title: 'Ubah catatan', type: t.type, cats: Object.keys(catsOf(t.type)), cat: t.cat, amount: t.amount, date: t.date, note: t.note, cta: 'Simpan perubahan',
+      onSave: (v) => {
+        const next = { ...t, ...v }; const active = L.isActive(state.plan, today()) && next.date >= state.plan.start;
+        if (t.extra && v.cat === 'tabungan') { delete next.extra; delete next.cover; delete next.reset; } else if (t.extra && !t.reset && active && (v.amount !== t.amount || t.date < state.plan.start)) { openCover(next); return; } else if (t.extra) next.cover = L.trimCover(t.cover, v.amount);
+        const undo = snapshot(); state.txs = state.txs.map((x) => (x.id === id ? next : x)); month = v.date.slice(0, 7); save(); render(); toast('Perubahan disimpan.', undo); },
+      onDelete: () => { const undo = snapshot(); state.txs = state.txs.filter((x) => x.id !== id); save(); render(); toast('Catatan dihapus.', undo); },
+    });
+  }
+  $('tiles').onclick = (e) => { const b = e.target.closest('[data-add]'); if (b) openAdd(b.dataset.add); };
+  $('add').onclick = () => openAdd();
+  $('history').onclick = (e) => { const b = e.target.closest('[data-edit]'); if (b) openEdit(b.dataset.edit); };
+  $('clear-filter').onclick = () => { filter = null; renderHistory(); };
+
+  // ---------- Tabungan ----------
+  function renderSavings() {
+    const s = L.summary(state.txs, state.settings, today(), state.plan);
+    const env = s.active ? L.envelopes(state.txs, state.plan, today()).find((e) => e.key === 'tabungan') : null;
+    const left = s.savingLeft; const quick = left > 0 && s.balance >= left;
+    const target = env && env.budget > 0;
+    const taken = s.active ? state.txs.filter((t) => t.date >= state.plan.start && t.date <= today()).reduce((n, t) => n + (t.cat === 'ambil' ? t.amount : t.cover?.simpanan || 0), 0) : 0;
+    $('savings').innerHTML = `<div class="head"><h2 id="savings-title">Tabungan</h2>${state.txs.some(isSaving) ? '<button type="button" class="plain" data-history>Riwayat</button>' : ''}</div>
+      <p class="saved">${L.rp(s.saved)}</p><p class="sub">Terpisah dari Sisa uang, tidak ikut dihitung sebagai jatah harian.</p>
+      ${target ? `<div class="meter" style="margin-top:14px"><i style="width:${Math.min(100, (env.spent / env.budget) * 100)}%"></i></div><p class="sub">Ditabung ${L.rp(env.spent)} dari target ${L.rp(env.budget)} sampai ${L.longDate(s.until)}${taken ? `, diambil ${L.rp(taken)}` : ''}</p>` : ''}
+      <div class="pair" style="margin-top:14px"><button type="button" class="soft" data-put>${quick ? `Nabung ${L.short(left)}` : 'Nabung'}</button><button type="button" class="soft" data-take ${s.saved > 0 ? '' : 'disabled'}>Ambil</button></div>
+      ${s.saved === 0 && !state.settings.savedStart ? '<button type="button" class="plain" data-start>Sudah punya tabungan? Isi jumlahnya</button>' : ''}`;
+    const on = (sel, fn) => { const b = $('savings').querySelector(sel); if (b) b.onclick = fn; };
+    on('[data-put]', () => (quick ? addTx({ type: 'out', cat: 'tabungan', amount: left, note: '', date: today() }) : openAdd('tabungan')));
+    on('[data-take]', () => openSheet({
+      title: 'Ambil dari tabungan', badge: badge('ambil', 'out', true), chips: [...new Set([...k(20, 50, 100, 200, 500).filter((n) => n < s.saved), s.saved])], date: today(), max: s.saved, cta: 'Pindahkan ke Sisa uang',
+      onSave: (v) => addTx({ type: 'in', cat: 'ambil', ...v, note: '' }),
+    }));
+    on('[data-start]', editSavedStart);
+    on('[data-history]', () => { filter = 'tabungan'; renderHistory(); location.hash = 'riwayat'; });
+  }
+  const isSaving = (t) => t.cat === 'tabungan' || t.cat === 'ambil' || !!t.cover?.simpanan;
+  const editSavedStart = () => openSheet({ title: 'Tabungan yang sudah ada', chips: k(0, 100, 250, 500, 1000, 2000), amount: state.settings.savedStart, zero: true, onSave: (v) => { const undo = snapshot(); state.settings.savedStart = v.amount; save(); render(); drawSettings(); toast('Tabungan disimpan.', undo); } });
+
+  // ---------- Pengeluaran tak terduga ----------
+  const SURPRISE = [['Parfum', 'belanja'], ['Sepatu', 'belanja'], ['Baju', 'belanja'], ['HP atau laptop', 'belanja'], ['Servis motor', 'transport'], ['Berobat', 'sehat'], ['Hadiah atau acara', 'hiburan'], ['Lainnya', 'lain']];
+  const SOURCE = {
+    cadangan: ['Cadangan', 'Memang disiapkan untuk ini'], senang: ['Jatah jajan & hiburan', 'Jajan lebih sedikit sampai rencana selesai'],
+    tabungan: ['Target nabung rencana ini', 'Yang belum sempat ditabung'], simpanan: ['Tabungan yang sudah ada', 'Mengurangi jumlah tabunganmu'], makan: ['Makan lebih hemat', 'Paling banyak 30% dari jatah makan'],
+  };
+  function openSurprise() {
+    const el = $('sheet');
+    el.innerHTML = `<div class="sheet-head"><h2 id="sheet-title">Pengeluaran tak terduga</h2>${closeBtn}</div><p class="hint">Pilih untuk apa. Kamu bisa melihat dampaknya dulu sebelum mencatat.</p>
+      <div class="chips two">${SURPRISE.map(([n, c], i) => `<button type="button" class="chip with-badge" data-i="${i}">${badge(c, 'out', true)}<span>${n}</span></button>`).join('')}</div>`;
+    el.onkeydown = null;
+    el.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (e.target === el || (b && 'close' in b.dataset)) { el.close(); return; }
+      if (!b) return;
+      const [name, cat] = SURPRISE[b.dataset.i];
+      openSheet({ title: name === 'Lainnya' ? 'Pengeluaran tak terduga' : name, badge: badge(cat, 'out', true), chips: k(100, 250, 500, 750, 1000, 1500), date: today(), note: name === 'Lainnya' ? '' : name, cta: 'Lihat dampaknya', onSave: (v) => openCover({ id: crypto.randomUUID(), type: 'out', ...v, cat }) });
+    };
+    if (!el.open) el.showModal();
+  }
+  // Memperlihatkan dari mana uangnya diambil dan rencana sesudahnya. t boleh baru atau sudah tercatat.
+  function openCover(t, known) {
+    const el = $('planner'); const plan = state.plan; const T = today();
+    const rest = state.txs.filter((x) => x.id !== t.id);
+    const before = L.summary(rest, state.settings, T, plan);
+    const inPlan = before.active && t.date >= plan.start;
+    const have = inPlan ? L.coverSources(rest, state.settings, T, plan) : { ...L.coverSources(rest, state.settings, T, null) };
+    const usable = Object.keys(SOURCE).filter((key) => have[key] > 0);
+    let on = Object.keys(L.allocate(t.amount, have).cover);
+    if (!inPlan) on = [];
+    const make = () => { const { id, type, cat, amount, note, date } = t; const { cover, short } = L.allocate(amount, have, on); return { tx: { id, type, cat, amount, note, date, extra: true, cover }, cover, short }; };
+    const draw = () => {
+      const { tx, cover, short } = make(); const next = [...rest, tx];
+      const after = L.summary(next, state.settings, T, plan);
+      const floor = (n) => L.rp(Math.floor(n / 1000) * 1000);
+      const rows = [['Sisa uang', L.rp(before.balance), L.rp(after.balance)]];
+      if (before.active) rows.push(['Jatah per hari', floor(before.safeDaily), floor(after.safeDaily)]);
+      rows.push(['Tabungan', L.rp(before.saved), L.rp(after.saved)]);
+      if (inPlan) {
+        const a = L.adjustedPlan(plan, rest); const b = L.adjustedPlan(plan, next);
+        [['tabungan', 'Target nabung'], ['senang', 'Jatah jajan'], ['makan', 'Jatah makan']].forEach(([key, name]) => { if (a.budgets[key] !== b.budgets[key]) rows.push([name, L.rp(a.budgets[key]), L.rp(b.budgets[key])]); });
+      }
+      // Kalau tidak tertutup, hitung sampai kapan uangnya cukup untuk makan, transportasi, dan kebutuhan lain.
+      let warn = '';
+      if (after.balance < 0) warn = `Uangmu tidak cukup. Sisa uang akan minus ${L.rp(-after.balance)}.`;
+      else if (inPlan && short > 0) {
+        const need = L.envelopes(next, plan, T).filter((e) => ['makan', 'transport', 'kebutuhan'].includes(e.key)).reduce((n, e) => n + Math.max(0, e.budget - e.spent), 0) / after.daysLeft;
+        const days = need ? Math.floor(Math.max(0, after.avail) / need) : after.daysLeft;
+        warn = `Masih kurang ${L.rp(short)}. ${days < after.daysLeft ? (days < 1 ? `${after.billsLeft ? 'Setelah kos dan kuota disisihkan, uangnya' : 'Uangnya'} tidak cukup untuk makan dan kebutuhan harianmu.` : `Dengan biaya harianmu sekarang, uangnya cukup sampai ${L.longDate(L.addDays(T, days - 1))}, bukan ${L.longDate(plan.until)}.`) : 'Jatah harianmu ikut turun.'} ${usable.some((x) => !on.includes(x)) ? 'Nyalakan sumber lain, atau tunda dulu kalau bisa.' : 'Kalau bisa, tunda dulu atau cari yang lebih murah.'}`;
+      }
+      const y = el.scrollTop;
+      el.innerHTML = `<div class="sheet-head"><h2 id="planner-title" tabindex="-1">${esc(t.note || TILE[t.cat])} ${L.rp(t.amount)}</h2>${closeBtn}</div>
+        <div class="body"><p class="lead">${known ? 'Belanja ini di luar rencanamu. ' : ''}${usable.length ? 'Pilih dari mana uangnya diambil. Rencanamu langsung menyesuaikan.' : 'Tidak ada pos yang bisa dikurangi, jadi uangnya diambil dari Sisa uang.'}</p>
+        ${usable.map((key) => `<button type="button" class="toggle" role="switch" aria-checked="${on.includes(key)}" data-src="${key}"><span><strong>${SOURCE[key][0]}</strong><br><small>${on.includes(key) && cover[key] ? `Dipakai ${L.rp(cover[key])} dari ${L.rp(have[key])}` : `${SOURCE[key][1]}. Ada ${L.rp(have[key])}`}</small></span><i></i></button>`).join('')}
+        ${warn ? `<div class="tip">${ICON.warn}<div><h3>${short > 0 && inPlan ? 'Belum tertutup semua' : 'Perlu diperhatikan'}</h3><p>${warn}</p></div></div>` : inPlan ? `<div class="tip">${ICON.good}<div><h3>Rencana tetap cukup sampai ${L.longDate(plan.until)}</h3><p>Hanya pos yang kamu nyalakan yang berkurang.</p></div></div>` : ''}
+        <table class="effect"><tr><th scope="col">Dampaknya</th><th scope="col">Sebelum</th><th scope="col">Sesudah</th></tr>${rows.map(([n, a, b]) => `<tr><th scope="row">${n}</th><td>${a}</td><td>${b}</td></tr>`).join('')}</table></div>
+        <button type="button" class="primary full" data-ok>${inPlan ? 'Catat dan sesuaikan rencana' : 'Catat pengeluaran'}</button>`;
+      el.scrollTop = y;
+    };
+    el.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const d = b.dataset;
+      if ('close' in d) el.close();
+      else if (d.src) { on = on.includes(d.src) ? on.filter((x) => x !== d.src) : [...on, d.src]; draw(); el.querySelector(`[data-src="${d.src}"]`).focus({ preventScroll: true }); } else if ('ok' in d) {
+        const undo = snapshot(); const { tx } = make();
+        const at = state.txs.findIndex((x) => x.id === tx.id);
+        if (at < 0) state.txs.push(tx); else state.txs[at] = tx;
+        month = tx.date.slice(0, 7); filter = null; save(); render(); el.close(); toast(inPlan ? 'Dicatat. Rencanamu sudah disesuaikan.' : 'Pengeluaran dicatat.', undo);
+      }
+    };
+    draw(); if (!el.open) el.showModal(); el.scrollTop = 0; $('planner-title').focus();
+  }
+
+  // ---------- Perencana: satu pertanyaan per layar ----------
+  const k = (...n) => n.map((x) => x * 1000);
+  const MEAL = k(0, 8, 10, 12, 15, 20, 25);
+  const NONE = 'Tidak ada';
+  // Tanggal akhir bila dana dipakai selama n bulan penuh mulai hari ini.
+  const monthsAhead = (from, n) => { const d = L.parse(from); const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); return L.addDays(L.iso(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), last))), -1); };
+  const monthEnd = (m) => L.addDays(`${shiftMonth(m, 1)}-01`, -1);
+  const MAX_DAYS = 366;
+
+  const STEPS = [
+    { title: 'Berapa dana yang kamu punya?', lead: () => 'Semua uang yang boleh dipakai untuk rencana ini.', ask: () => [{ key: 'fund', chips: k(300, 500, 1000, 1500, 2000, 3000), step: 50000 }] },
+    { title: 'Harus cukup sampai kapan?', lead: () => 'Pilih tanggal berapa saja. Tanggal itu ikut dihitung.', ask: () => [{ key: 'until', calendar: true }] },
+    { title: 'Kos dan kuota yang kamu bayar sendiri', lead: () => 'Pilih Tidak ada kalau dibayari atau tinggal di rumah.', ask: (a) => [
+      { key: 'kos', name: 'Kos sekali bayar', chips: k(0, 500, 750, 1000, 1500), step: 50000 },
+      ...(a.kos ? [{ key: 'kosTimes', name: `Berapa kali bayar kos sampai ${L.longDate(a.until)}?`, options: Array.from({ length: Math.min(13, L.guessKosTimes(L.planDays(a)) + 2) + 1 }, (_, i) => [i, i ? `${i} kali` : 'Sudah lunas']) }] : []),
+      { key: 'kuota', name: 'Paket kuota sekali beli', chips: k(0, 25, 50, 75, 100), step: 5000 },
+      ...(a.kuota ? [{ key: 'kuotaTimes', name: `Berapa kali beli kuota sampai ${L.longDate(a.until)}?`, options: Array.from({ length: Math.min(13, L.guessKuotaTimes(L.planDays(a)) + 2) + 1 }, (_, i) => [i, i ? `${i} kali` : 'Masih ada']) }] : [])] },
+    { title: 'Harga makan di sekitarmu', lead: () => 'Harga sekali makan yang biasa kamu pilih, termasuk minum.', ask: () => [['pagi', 'Pagi'], ['siang', 'Siang'], ['malam', 'Malam']].map(([key, name]) => ({ key, name, chips: MEAL, none: 'Tidak beli', step: 1000 })) },
+    { title: 'Sehari-hari naik apa?', lead: () => 'Pilih yang paling sering.', ask: (a) => [{ key: 'mode', modes: { motor: 'Motor sendiri', umum: 'Ojek atau angkot', jalan: 'Jalan kaki' } }, ...({
+      motor: [{ key: 'ride', name: 'Sekali isi bensin', chips: k(15, 20, 25, 30, 40, 50), step: 5000 }, { key: 'every', name: 'Biasanya tahan berapa hari?', options: [2, 3, 4, 5, 7, 10, 14].map((n) => [n, `${n} hari`]), days: true }],
+      umum: [{ key: 'ride', name: 'Ongkos pulang pergi sehari', chips: k(6, 10, 15, 20, 30, 40), step: 1000 }, { key: 'every', name: 'Seberapa sering?', options: [[1, 'Setiap hari'], [0, 'Senin sampai Jumat'], [2, '2 hari sekali'], [3, '3 hari sekali'], [5, '5 hari sekali']] }],
+    }[a.mode] || [])] },
+    { title: 'Kebutuhan lain', lead: (a) => `Sabun, laundry, fotokopi, obat. Isi totalnya untuk ${L.planDays(a)} hari, sampai ${L.longDate(a.until)}.`, ask: (a) => [{ key: 'lain', chips: (L.planDays(a) < 15 ? k(0, 10, 20, 30, 50, 100) : k(0, 50, 100, 150, 200, 300)).map((n) => n * Math.max(1, Math.round(L.planDays(a) / 30))), step: 10000 }] },
+  ];
+
+  // edit: mengubah rencana yang berjalan. Selain itu mulai rencana baru hari ini dengan harga lama sebagai isian awal.
+  function openPlanner(edit) {
+    const el = $('planner'); let step = 0;
+    const old = state.demo ? null : state.plan;
+    const a = old ? { ...old } : {};
+    const balance = state.demo ? 0 : L.summary(state.txs, state.settings, today()).balance;
+    if (!edit || !old) { a.start = today(); delete a.until; delete a.kosTimes; delete a.kuotaTimes; delete a.lain; if (balance > 0) a.fund = balance; else delete a.fund; }
+    // Selisih dana dengan yang sudah tercatat, supaya Sisa uang di Beranda sama dengan dana di rencana.
+    const missingMoney = () => a.fund - (edit && old ? old.fund : balance);
+    // Rencana baru dimulai dari uang yang tersisa, jadi penyesuaian lama tidak dibawa.
+    const planTxs = () => (edit && old ? L.recover(state.txs, state.settings, today(), a) : []);
+    let record = true;
+    let shown = (a.until || today()).slice(0, 7);
+    const asks = () => STEPS[step].ask(a);
+
+    const calendar = () => {
+      const first = L.parse(`${shown}-01`); const max = L.addDays(today(), MAX_DAYS - 1);
+      const quick = [['Akhir bulan ini', monthEnd(today().slice(0, 7))], ['1 bulan', monthsAhead(today(), 1)], ['3 bulan', monthsAhead(today(), 3)], ['6 bulan', monthsAhead(today(), 6)]];
+      const cells = Array.from({ length: Number(monthEnd(shown).slice(8)) }, (_, i) => {
+        const d = `${shown}-${String(i + 1).padStart(2, '0')}`;
+        return `<button type="button" class="chip ${a.until && d >= today() && d < a.until ? 'within' : ''}" data-until="${d}" aria-label="${L.longDate(d)}" aria-pressed="${a.until === d}" ${d < today() || d > max ? 'disabled' : ''}>${i + 1}</button>`;
+      }).join('');
+      return `<div class="row-chips">${quick.map(([n, d]) => `<button type="button" class="chip" data-until="${d}" data-quick aria-pressed="${a.until === d}">${n}</button>`).join('')}</div>
+        <div class="cal-head"><button type="button" class="round" data-cal="-1" aria-label="Bulan sebelumnya" ${shown <= today().slice(0, 7) ? 'disabled' : ''}>${icon('back')}</button><b>${monthName(shown)}</b><button type="button" class="round" data-cal="1" aria-label="Bulan berikutnya" ${shown >= max.slice(0, 7) ? 'disabled' : ''}>${icon('next')}</button></div>
+        <div class="days names" aria-hidden="true">${['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((n) => `<span>${n}</span>`).join('')}</div>
+        <div class="days"><i style="grid-column:span ${(first.getDay() + 6) % 7 || 7};${(first.getDay() + 6) % 7 ? '' : 'display:none'}"></i>${cells}</div>
+        <p class="picked" aria-live="polite">${a.until ? range(a) : 'Ketuk tanggal terakhir danamu dipakai.'}</p>`;
+    };
+    const block = (q) => {
+      const v = a[q.key];
+      if (q.calendar) return calendar();
+      if (q.modes) return `<div class="chips modes question">${Object.entries(q.modes).map(([m, n]) => `<button type="button" class="chip" data-set="mode" data-v="${m}" aria-pressed="${v === m}">${icon(m)}${n}</button>`).join('')}</div>`;
+      const stepper = (by, text, unit) => `<div class="stepper"><button type="button" data-by="${-by}" data-key="${q.key}" aria-label="Kurangi ${unit}">−</button><b aria-live="polite">${text}</b><button type="button" data-by="${by}" data-key="${q.key}" aria-label="Tambah ${unit}">+</button></div>`;
+      if (q.options) return `<div class="question"><h3>${q.name}</h3><div class="row-chips">${q.options.map(([n, name]) => `<button type="button" class="chip" data-set="${q.key}" data-v="${n}" aria-pressed="${v === n}">${name}</button>`).join('')}</div>${q.days && v ? stepper(1, `${v} hari`, '1 hari') : ''}</div>`;
+      const chips = q.key === 'fund' && balance > 0 && !edit ? [...new Set([balance, ...q.chips])].slice(0, 6).sort((x, y) => x - y) : q.chips;
+      return `<div class="question">${q.name ? `<h3>${q.name}</h3>` : ''}<div class="${q.name ? 'row-chips' : 'chips'}">${chips.map((n) => `<button type="button" class="chip" data-set="${q.key}" data-v="${n}" aria-pressed="${v === n}">${n ? L.short(n) : q.none || NONE}</button>`).join('')}<button type="button" class="chip" data-other="${q.key}">Lainnya</button></div>
+        ${v ? stepper(q.step, L.rp(v), L.short(q.step)) : ''}${q.key === 'fund' && balance > 0 && !edit ? `<p class="hint" style="margin-top:14px">Sisa uang di catatanmu ${L.rp(balance)}.</p>` : ''}</div>`;
+    };
+    const moneyNote = () => {
+      const more = missingMoney();
+      if (more > 0) return `<button type="button" class="toggle" role="switch" aria-checked="${record}" data-record><span>Catat ${L.rp(more)} sebagai uang masuk<br><small>Supaya Sisa uang di Beranda sesuai dengan danamu</small></span><i></i></button>`;
+      if (more < 0 && !edit) return `<p class="hint" style="margin:16px 0">Catatanmu menunjukkan sisa ${L.rp(balance)}, lebih banyak dari dana ini. Jatah harian di Beranda dihitung dari sisa itu.</p>`;
+      return '<div style="height:16px"></div>';
+    };
+    const draw = (moved) => {
+      const s = STEPS[step];
+      el.innerHTML = `<div class="sheet-head">${step ? `<button type="button" class="round" data-back aria-label="Kembali">${icon('back')}</button>` : ''}<div class="steps" role="progressbar" aria-label="Langkah" aria-valuemin="0" aria-valuemax="${STEPS.length}" aria-valuenow="${step}"><i style="width:${((step + 0.4) / (STEPS.length + 0.4)) * 100}%"></i></div>${closeBtn}</div>`
+        + (s ? `<div class="body"><h2 id="planner-title" tabindex="-1">${s.title}</h2><p class="lead">${s.lead(a)}</p>${asks().map(block).join('')}</div>
+             <p class="error" role="alert"></p><button type="button" class="primary full" data-next>${step === STEPS.length - 1 ? 'Hitung sekarang' : 'Lanjut'}</button>`
+          : `<div class="body"><h2 id="planner-title" tabindex="-1">Ini pembagian danamu</h2>${planDetail(a, planTxs())}<h3>Saran untukmu</h3>${tipList(L.planTips(a, planTxs()))}${moneyNote()}</div>
+             <button type="button" class="primary full" data-use>Pakai rencana ini</button>`);
+      if (moved) { el.scrollTop = 0; $('planner-title').focus({ preventScroll: true }); }
+    };
+    // Menggambar ulang tanpa kehilangan fokus dan posisi gulir.
+    const redraw = (sel) => { const y = el.scrollTop; draw(); el.scrollTop = y; el.querySelector(sel)?.focus({ preventScroll: true }); };
+    // Perkiraan kos mengikuti jangka waktu; begitu kos diisi, jumlah bayarnya langsung terpilih.
+    const setValue = (key, value) => {
+      if (key === 'mode' && a.mode !== value) { delete a.ride; delete a.every; }
+      if ((key === 'until' && a.until !== value) || (key === 'kos' && !a.kos)) delete a.kosTimes;
+      if ((key === 'until' && a.until !== value) || (key === 'kuota' && !a.kuota)) delete a.kuotaTimes;
+      if (key === 'until' && a.until !== value) delete a.lain;
+      a[key] = value;
+      if (a.kos && a.until && a.kosTimes === undefined) a.kosTimes = L.guessKosTimes(L.planDays(a));
+      if (a.kuota && a.until && a.kuotaTimes === undefined) a.kuotaTimes = L.guessKuotaTimes(L.planDays(a));
+    };
+    const next = () => {
+      const m = asks().find((q) => a[q.key] === undefined || (q.key === 'fund' && !a.fund));
+      if (m) { el.querySelector('.error').textContent = m.calendar ? 'Pilih tanggalnya dulu.' : m.name ? `Ketuk pilihan untuk "${m.name}" dulu.` : 'Ketuk salah satu dulu.'; return; }
+      if (a.kos === 0) a.kosTimes = 0;
+      if (a.kuota === 0) a.kuotaTimes = 0;
+      if (a.mode === 'jalan') { a.ride = 0; a.every = 1; }
+      step += 1; draw(true);
+    };
+    const use = () => {
+      const undo = snapshot(); const more = missingMoney(); const first = edit || balance <= 0;
+      if (state.demo) state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+      state.plan = cleanPlan(a);
+      if (edit) state.txs = L.recover(state.txs, state.settings, today(), state.plan);
+      else state.txs = state.txs.map((t) => (t.extra && t.date >= a.start ? { ...t, reset: true, cover: t.cover?.simpanan ? { simpanan: t.cover.simpanan } : {} } : t));
+      if (more > 0 && record) state.txs.push({ id: crypto.randomUUID(), type: 'in', cat: 'lainin', amount: more, note: first && !edit ? 'Dana awal' : 'Tambahan dana', date: today() });
+      month = today().slice(0, 7);
+      save(); render(); el.close(); location.hash = 'beranda'; scrollTo(0, 0); toast('Rencana dipakai. Jatahmu sudah dihitung.', undo);
+    };
+    el.onclick = (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const d = b.dataset;
+      if ('close' in d) el.close();
+      else if ('back' in d) { step -= 1; draw(true); } else if ('next' in d) next();
+      else if (d.until) { setValue('until', d.until); shown = d.until.slice(0, 7); redraw(`[data-until="${d.until}"]${'quick' in d ? '[data-quick]' : ':not([data-quick])'}`); } else if (d.cal) { shown = shiftMonth(shown, Number(d.cal)); redraw(`[data-cal="${d.cal}"]`); } else if (d.set) { setValue(d.set, d.set === 'mode' ? d.v : Number(d.v)); redraw(`[data-set="${d.set}"][data-v="${d.v}"]`); } else if (d.by) { setValue(d.key, Math.max(d.key === 'every' ? 1 : 0, a[d.key] + Number(d.by))); redraw(`[data-key="${d.key}"][data-by="${d.by}"]`); } else if (d.other) {
+        const q = asks().find((x) => x.key === d.other);
+        openSheet({ title: q.name || STEPS[step].title, amount: a[q.key], zero: q.key !== 'fund' && q.key !== 'ride', cta: 'Pakai nominal ini', onSave: (v) => { setValue(q.key, v.amount); redraw(`[data-other="${q.key}"]`); } });
+      } else if ('record' in d) { record = !record; redraw('[data-record]'); } else if ('use' in d) use();
+    };
+    draw(); el.showModal(); $('planner-title').focus();
+  }
+  $('start-plan').onclick = () => openPlanner(false);
+
+  // ---------- Pengaturan dan cadangan ----------
+  function drawSettings() {
+    const active = L.isActive(state.plan, today());
+    const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['guide', 'Cara pakai', 'Buka']];
+    if (!installed()) rows.push(['install', 'Pasang sebagai aplikasi', 'Lihat']);
+    $('settings-list').innerHTML = rows.map(([key, name, v]) => `<button type="button" class="option" data-s="${key}"><span>${name}</span><b>${v}</b></button>`).join('');
+  }
+  $('open-settings').onclick = () => { drawSettings(); $('import-check').innerHTML = ''; $('settings').showModal(); };
+  $('settings').onclick = (e) => { if (e.target === $('settings') || e.target.closest('[data-close]')) $('settings').close(); };
+  $('settings-list').onclick = (e) => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    if (b.dataset.s === 'plan') { $('settings').close(); openPlanner(L.isActive(state.plan, today())); return; }
+    if (b.dataset.s === 'guide' || b.dataset.s === 'install') { $('settings').close(); openGuide(b.dataset.s === 'guide' ? -1 : GUIDE.findIndex((p) => p.id === 'pasang')); return; }
+    editSavedStart();
+  };
+  $('export').onclick = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'sisaku', txs: state.txs, settings: state.settings, plan: state.plan }, null, 1)], { type: 'application/json' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `sisaku-${today()}.json` });
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  $('import').onclick = () => $('import-file').click();
+  $('import-file').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    const box = $('import-check');
+    let data;
+    try { data = clean(JSON.parse(await file.text())); } catch { box.innerHTML = '<p class="error">File ini bukan cadangan Sisaku. Pilih file sisaku-….json.</p>'; return; }
+    box.innerHTML = `<p style="margin:14px 0">File berisi ${data.txs.length} catatan${data.dropped ? ` (${data.dropped} tidak terbaca dan dilewati)` : ''}. Isinya akan menggantikan ${state.txs.length} catatan yang ada sekarang.</p><button type="button" class="primary full">Ganti catatan</button>`;
+    box.querySelector('button').onclick = () => {
+      const undo = snapshot();
+      state = { txs: data.txs, settings: data.settings, plan: data.plan, demo: false };
+      problem(''); save(); render(); $('settings').close(); toast('Cadangan dipulihkan.', undo);
+    };
+  };
+
+  // ---------- Data contoh ----------
+  $('load-demo').onclick = () => {
+    const T = today(); const first = `${shiftMonth(T.slice(0, 7), -1)}-01`; const txs = [];
+    const add = (date, type, cat, amount, note) => { if (date <= T) txs.push({ id: crypto.randomUUID(), type, cat, amount, note, date }); };
+    const plan = { fund: 2300000, start: `${T.slice(0, 7)}-01`, until: monthEnd(T.slice(0, 7)), kos: 750000, kosTimes: 1, kuota: 50000, kuotaTimes: 1, pagi: 0, siang: 13000, malam: 12000, mode: 'umum', ride: 9000, every: 0, lain: 150000 };
+    const p = L.makePlan(plan);
+    for (let i = 0, d = first; d <= T; i++, d = L.addDays(d, 1)) {
+      const day = Number(d.slice(8)); const dow = L.parse(d).getDay(); const weekend = dow === 0 || dow === 6; const recent = d.slice(0, 7) === T.slice(0, 7);
+      if (day === 1) { add(d, 'in', 'ortu', plan.fund, "Kiriman orang tua"); add(d, 'out', 'tabungan', p.budgets.tabungan, ''); }
+      if (day === 2) add(d, 'out', 'kos', 750000, 'Bayar kos');
+      if (day === 3) add(d, 'out', 'kos', 50000, 'Kuota');
+      if (day === 9) add(d, 'out', 'kuliah', 48000, 'Fotokopi modul');
+      add(d, 'out', 'makan', 13000, i % 3 ? 'Warteg' : 'Ayam geprek'); add(d, 'out', 'makan', [12000, 10000, 14000][i % 3], '');
+      if (!weekend) add(d, 'out', 'transport', 9000, 'Ojek ke kampus');
+      if (recent ? i % 4 === 0 : i % 6 === 1) add(d, 'out', 'jajan', i % 8 ? 18000 : 15000, i % 8 ? 'Es kopi susu' : 'Martabak mini');
+      if (dow === 6 && i % 2) add(d, 'out', 'hiburan', 35000, 'Nonton bareng');
+      if (day === 20) add(d, 'out', 'belanja', 65000, 'Sabun dan sampo');
+    }
+    state = { txs, plan, settings: { savedStart: 600000 }, demo: true };
+    month = T.slice(0, 7); filter = null; save(); render(); scrollTo(0, 0); $('toast').hidden = true;
+  };
+  $('clear-demo').onclick = () => { const undo = snapshot(); state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false }; filter = null; save(); render(); toast('Data contoh dihapus.', undo); };
+  $('refresh-market').onclick = loadMarket;
+
+  // ---------- Panduan dan pemasangan ----------
+  let installPrompt = null;
+  const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  // at: nomor langkah, atau -1 untuk daftar isi. tour: dibuka otomatis untuk pengguna baru, tanpa langkah pemasangan yang panjang.
+  function openGuide(at, tour) {
+    const el = $('guide'); const pages = tour ? GUIDE.slice(0, 6) : GUIDE;
+    const draw = () => {
+      const p = pages[at];
+      if (!p) {
+        el.innerHTML = `<div class="sheet-head"><h2 id="guide-title" tabindex="-1">Cara pakai</h2>${closeBtn}</div><div class="body">${pages.map((x, i) => `<button type="button" class="item topic" data-at="${i}"><span class="badge small k-topic">${icon(x.icon)}</span><span><b>${x.name}</b></span>${icon('next')}</button>`).join('')}</div>`;
+      } else {
+        const last = at === pages.length - 1;
+        const cta = p.install && installPrompt ? '<button type="button" class="primary full" data-install>Pasang sekarang</button>'
+          : tour && last ? '<button type="button" class="primary full" data-plan-now>Buat rencana pertamaku</button><button type="button" class="soft full" data-demo style="margin-top:8px">Lihat contoh dulu</button>'
+          : last ? '<button type="button" class="primary full" data-close>Selesai</button>' : '<button type="button" class="primary full" data-at="' + (at + 1) + '">Lanjut</button>';
+        el.innerHTML = `<div class="sheet-head">${at || !tour ? `<button type="button" class="round" data-at="${tour ? at - 1 : -1}" aria-label="${tour ? 'Kembali' : 'Daftar panduan'}">${icon('back')}</button>` : ''}<div class="steps" role="progressbar" aria-label="Langkah panduan" aria-valuemin="1" aria-valuemax="${pages.length}" aria-valuenow="${at + 1}"><i style="width:${((at + 1) / pages.length) * 100}%"></i></div>${tour ? '<button type="button" class="plain" data-close>Lewati</button>' : closeBtn}</div>
+          <div class="body"><div class="art" aria-hidden="true">${p.art}</div><h2 id="guide-title" tabindex="-1">${p.title}</h2>${p.text.map((t) => `<p>${t}</p>`).join('')}
+          ${p.install && installed() ? '<p class="note">Sisaku sudah terpasang di perangkat ini.</p>' : p.install && isLocal ? '<p class="note">Alamat yang sedang kamu buka hanya berlaku di komputer ini. Di HP, buka Sisaku lewat alamat internetnya.</p>' : ''}</div>${cta}`;
+      }
+      el.scrollTop = 0; $('guide-title').focus({ preventScroll: true });
+    };
+    el.onclick = async (e) => {
+      const b = e.target.closest('button'); if (!b) { if (e.target === el) el.close(); return; }
+      const d = b.dataset;
+      if ('close' in d) el.close(); else if (d.at) { at = Number(d.at); draw(); } else if ('planNow' in d) { el.close(); openPlanner(false); } else if ('demo' in d) { el.close(); $('load-demo').click(); } else if ('install' in d) {
+        const p = installPrompt; installPrompt = null; p.prompt();
+        const { outcome } = await p.userChoice;
+        if (outcome === 'accepted') el.close(); else draw();
+      }
+    };
+    if (!el.open) el.showModal();
+    draw();
+  }
+  $('open-guide').onclick = () => openGuide(-1);
+  $('install-now').onclick = () => openGuide(GUIDE.findIndex((p) => p.id === 'pasang'));
+  $('install-later').onclick = () => { localStorage.setItem(`${KEY}-pasang`, 'nanti'); $('install-bar').hidden = true; };
+  addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault(); installPrompt = e;
+    $('install-bar').hidden = !!localStorage.getItem(`${KEY}-pasang`);
+  });
+  addEventListener('appinstalled', () => { installPrompt = null; $('install-bar').hidden = true; navigator.storage?.persist?.(); toast('Sisaku sudah terpasang.'); });
+  // iPhone tidak punya tombol pasang otomatis, jadi tawarkan petunjuknya.
+  if (/iPhone|iPad/.test(navigator.userAgent) && !installed() && !localStorage.getItem(`${KEY}-pasang`)) $('install-bar').hidden = false;
+  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { /* aplikasi tetap jalan, hanya tidak bisa offline */ });
+
+  // ---------- Mulai ----------
+  let resizeTimer;
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawCharts, 120); });
+  addEventListener('hashchange', route);
+  // Tab yang dibiarkan terbuka melewati tengah malam ikut berganti hari.
+  let shownDay = today();
+  addEventListener('visibilitychange', () => { if (!document.hidden && today() !== shownDay) { shownDay = today(); month = shownDay.slice(0, 7); render(); loadMarket(); } });
+  // Kalau aplikasi dibuka di dua tab, jangan sampai tab lama menimpa catatan baru.
+  addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { state = clean(JSON.parse(e.newValue)); render(); } catch { /* biarkan tampilan lama */ } } });
+  render(); route(true); loadMarket();
+  // Pengguna baru disambut panduan singkat, sekali saja.
+  if (!stored && !localStorage.getItem(`${KEY}-panduan`)) openGuide(0, true);
+  localStorage.setItem(`${KEY}-panduan`, 'ya');
+})();

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.gold-api.com https://open.er-api.com">
+  <meta name="theme-color" content="#f1f3f6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-title" content="Sisaku">
+  <title>Sisaku</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-apple.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffd23f'/%3E%3Cpath d='M8 20h16M8 13h9' stroke='%23191919' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="tabs" aria-label="Menu utama">
+    <span class="brand">Sisaku</span>
+    <a href="#beranda" data-icon="home">Beranda</a>
+    <a href="#rencana" data-icon="plan">Rencana</a>
+    <button type="button" id="add" data-icon="plus">Catat</button>
+    <a href="#pasar" data-icon="market">Pasar</a>
+    <a href="#riwayat" data-icon="list">Riwayat</a>
+  </nav>
+
+  <main>
+    <header class="top">
+      <h1 id="view-title" tabindex="-1">Beranda</h1>
+      <div class="top-actions"><button type="button" class="round" id="open-guide" data-icon="help" aria-label="Cara pakai"></button><button type="button" class="round" id="open-settings" data-icon="settings" aria-label="Pengaturan"></button></div>
+    </header>
+    <div class="notice" id="problem" role="alert" hidden></div>
+    <div class="notice" id="install-bar" hidden>
+      <span>Pasang Sisaku supaya bisa dibuka seperti aplikasi biasa.</span>
+      <span class="notice-actions"><button type="button" class="plain" id="install-now">Pasang</button><button type="button" class="plain" id="install-later">Nanti</button></span>
+    </div>
+    <div class="notice" id="demo-bar" hidden>
+      <span>Ini data contoh, bukan catatanmu.</span>
+      <button type="button" class="plain" id="clear-demo">Hapus dan mulai sendiri</button>
+    </div>
+
+    <div class="view" id="beranda">
+      <div class="col">
+      <section class="hero" aria-labelledby="hero-label">
+        <h2 id="hero-label">Sisa uang</h2>
+        <p class="hero-figure" id="balance"></p>
+        <div id="today"></div>
+      </section>
+      <section class="card" id="savings" aria-labelledby="savings-title"></section>
+      <section class="invite" id="invite" aria-labelledby="invite-title">
+        <div>
+          <h2 id="invite-title">Danamu harus cukup sampai kapan?</h2>
+          <p>Isi dana yang kamu punya dan pilih tanggalnya, bebas berapa hari pun. Biaya dan jatah tiap pos dihitungkan.</p>
+        </div>
+        <div class="invite-actions">
+          <button type="button" class="primary" id="start-plan">Buat rencana</button>
+          <button type="button" class="plain" id="load-demo">Lihat contoh dulu</button>
+        </div>
+      </section>
+      <section class="card o1" id="env-card" aria-labelledby="env-title">
+        <div class="head"><h2 id="env-title">Jatah bulan ini</h2><a class="plain" href="#rencana">Lihat rencana</a></div>
+        <div id="env-home"></div>
+      </section>
+      <section class="card o2" aria-labelledby="advice-title">
+        <h2 id="advice-title">Saran untukmu</h2>
+        <div id="advice"></div>
+      </section>
+      </div>
+      <div class="col">
+      <section class="card quick" aria-labelledby="quick-title">
+        <h2 id="quick-title">Tadi keluar untuk apa?</h2>
+        <div class="tiles" id="tiles"></div>
+        <div id="surprise"></div>
+        <div id="favorites"></div>
+      </section>
+      <section class="card o3" aria-labelledby="where-title">
+        <div class="head"><h2 id="where-title">Ke mana uangnya pergi</h2><div class="months" data-months></div></div>
+        <div id="where"></div>
+      </section>
+      <section class="card o4" aria-labelledby="mini-title">
+        <div class="head"><h2 id="mini-title">Pasar</h2><a class="plain" href="#pasar">Lihat grafik</a></div>
+        <div id="market-mini"></div>
+      </section>
+      </div>
+    </div>
+
+    <div class="view" id="rencana" hidden></div>
+
+    <div class="view one" id="pasar" hidden>
+      <section class="card" aria-labelledby="market-title">
+        <div class="head"><h2 id="market-title">Saham dan emas</h2><button type="button" class="plain" id="refresh-market">Muat ulang</button></div>
+        <div id="market"></div>
+      </section>
+      <section class="card" aria-labelledby="ready-title">
+        <div class="ready">
+          <div><h2 id="ready-title">Sebelum memikirkan investasi</h2><p id="ready-message"></p></div>
+          <ol id="ready-steps"></ol>
+        </div>
+        <p class="fine">Bagian ini edukasi umum, bukan ajakan membeli atau menjual. Nilai saham dan emas bisa turun, dan masa lalu tidak menjamin masa depan. Sebelum memakai aplikasi investasi apa pun, cek izinnya di OJK (telepon 157).</p>
+      </section>
+    </div>
+
+    <div class="view one" id="riwayat" hidden>
+      <section class="card" aria-label="Riwayat catatan">
+        <div class="head"><div class="months" data-months></div><button type="button" class="plain" id="clear-filter" hidden></button></div>
+        <div id="history"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog class="sheet" id="sheet" aria-labelledby="sheet-title"></dialog>
+  <dialog class="sheet planner" id="planner" aria-labelledby="planner-title"></dialog>
+  <dialog class="sheet planner guide" id="guide" aria-labelledby="guide-title"></dialog>
+  <dialog class="sheet" id="settings" aria-labelledby="settings-title">
+    <div class="sheet-head"><h2 id="settings-title">Pengaturan</h2><button type="button" class="round" data-close data-icon="close" aria-label="Tutup"></button></div>
+    <div class="options" id="settings-list"></div>
+    <h3>Cadangan</h3>
+    <p class="fine">Catatan hanya tersimpan di perangkat ini. Unduh cadangan sesekali, terutama sebelum membersihkan data browser.</p>
+    <div class="pair">
+      <button type="button" class="soft" id="export">Unduh cadangan</button>
+      <button type="button" class="soft" id="import">Pulihkan dari file</button>
+    </div>
+    <input type="file" id="import-file" accept=".json,application/json" hidden>
+    <div id="import-check" role="status"></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden><span></span><button type="button">Urungkan</button></div>
+
+  <script src="logic.js"></script>
+  <script src="icons.js"></script>
+  <script src="guide.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
