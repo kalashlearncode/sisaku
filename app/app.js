@@ -324,11 +324,11 @@
   }
 
   // Tanpa server Sisaku (di HP), emas dan kurs diambil langsung. Sumber ini hanya punya harga terakhir, tanpa grafik.
-  async function directMarket() {
+  async function directMarket(ihsg = savedMarket()?.items.ihsg) {
     const get = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
     const [gold, fx] = await Promise.allSettled([get('https://api.gold-api.com/price/XAU'), get('https://open.er-api.com/v6/latest/USD')]);
     // IHSG tidak punya sumber langsung, jadi pakai data terakhir yang pernah tersimpan.
-    const items = { ihsg: savedMarket()?.items.ihsg || null, gold: null, usdidr: null };
+    const items = { ihsg: ihsg || null, gold: null, usdidr: null };
     if (gold.value?.price > 0) items.gold = { price: gold.value.price, changePct: null, points: [], date: String(gold.value.updatedAt).slice(0, 10), source: 'gold-api.com' };
     if (fx.value?.rates?.IDR > 0) items.usdidr = { price: fx.value.rates.IDR, changePct: null, points: [], date: new Date(fx.value.time_last_update_unix * 1000).toISOString().slice(0, 10), source: 'exchangerate-api.com' };
     if (!items.gold && !items.usdidr) throw new Error('semua sumber gagal');
@@ -339,7 +339,13 @@
     try {
       const r = await fetch(isLocal ? 'api/market' : 'market.json', { cache: 'no-cache', signal: AbortSignal.timeout(isLocal ? 60000 : 15000) });
       if (!r.ok) throw new Error(String(r.status));
-      return await r.json();
+      const m = await r.json();
+      // Kalau pembaruan otomatis berhenti, emas dan kurs tetap diambil langsung.
+      if (Date.now() - Date.parse(m.fetchedAt) > 2 * 864e5) {
+        if (m.items.ihsg) m.items.ihsg.stale = true;
+        try { const d = await directMarket(m.items.ihsg); d.items.gold ||= m.items.gold; d.items.usdidr ||= m.items.usdidr; return d; } catch { /* pakai data terakhir */ }
+      }
+      return m;
     } catch { return directMarket(); }
   }
   const MARKET_KEY = `${KEY}-pasar`;

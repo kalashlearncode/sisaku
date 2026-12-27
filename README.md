@@ -11,6 +11,6 @@ Klik dua kali `Buka Sisaku.cmd`. Tidak perlu memasang apa pun.
 
 ## Penerbitan
 
-Setiap perubahan di cabang `main` diterbitkan ke GitHub Pages lewat `.github/workflows/terbit.yml`, yang juga memperbarui data pasar secara berkala.
+Setiap perubahan di cabang `main` diterbitkan ke GitHub Pages lewat `.github/workflows/terbit.yml`, yang juga memperbarui data pasar secara berkala. Seminggu sekali robotnya menyimpan salinan ke `data/pasar.json`, jadi jalankan `git pull` sebelum mengunggah perubahan.
 
 Tes hitungan: buka `/tes.html`.

@@ -10,7 +10,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # Menulis, untuk menyimpan salinan data pasar mingguan.
+  contents: write
   pages: write
   id-token: write
 
@@ -36,7 +37,7 @@ jobs:
           SITUS: ${{ steps.pages.outputs.base_url }}
         run: |
           # Data yang sedang terbit dipakai sebagai cadangan kalau sumbernya gagal.
-          try { Invoke-WebRequest "$env:SITUS/market.json" -OutFile cache-pasar.json -UseBasicParsing -TimeoutSec 20 } catch { Write-Host 'Belum ada data sebelumnya.' }
+          try { Invoke-WebRequest "$env:SITUS/market.json" -OutFile cache-pasar.json -UseBasicParsing -TimeoutSec 20 } catch { if (Test-Path data/pasar.json) { Copy-Item data/pasar.json cache-pasar.json } else { Write-Host 'Belum ada data sebelumnya.' } }
           powershell -NoProfile -ExecutionPolicy Bypass -File server.ps1 -Export app/market.json
           if ($LASTEXITCODE -ne 0) {
             if (Test-Path cache-pasar.json) { Copy-Item cache-pasar.json app/market.json } else { Write-Host 'Terbit tanpa data pasar.' }
@@ -47,3 +48,6 @@ jobs:
           path: app
       - uses: actions/deploy-pages@v5
         id: deploy
+      - name: Simpan salinan mingguan
+        shell: bash
+        run: bash simpan-pasar.sh
