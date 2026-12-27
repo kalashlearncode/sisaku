@@ -240,6 +240,57 @@ const Logic = (() => {
     return `Gerakan ini ${word} rata-rata hariannya sebulan terakhir (${pct(avg)}).`;
   }
 
+  // Riwayat setahun ditulis ringkas di data pasar: 'yyyy-mm-dd:harga,...'
+  const readLong = (s) => String(s || '').split(',').map((x) => { const [d, v] = x.split(':'); return { d, v: Number(v) }; }).filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.d) && p.v > 0);
+
+  // Ukuran analisis teknikal dan risiko dari harga penutupan harian. Perlu minimal 200 hari.
+  function analyze(points) {
+    const v = points.map((p) => p.v); const n = v.length;
+    if (n < 200) return null;
+    const avg = (k) => v.slice(-k).reduce((a, b) => a + b, 0) / k;
+    const price = v[n - 1]; const ma50 = avg(50); const ma200 = avg(200);
+    // RSI 14 hari menurut Wilder.
+    let up = 0; let dn = 0;
+    for (let i = 1; i < n; i++) { const d = v[i] - v[i - 1]; const k = i <= 14 ? 1 / 14 : 1; const keep = i <= 14 ? 1 : 13 / 14; up = up * keep + (Math.max(d, 0) * k) / (i <= 14 ? 1 : 14); dn = dn * keep + (Math.max(-d, 0) * k) / (i <= 14 ? 1 : 14); }
+    const rsi = up + dn === 0 ? 50 : (100 * up) / (up + dn);
+    const hi = Math.max(...v); const lo = Math.min(...v);
+    let worst = 0; for (let i = 21; i < n; i++) worst = Math.min(worst, v[i] / v[i - 21] - 1);
+    const r = v.slice(1).map((x, i) => Math.log(x / v[i])); const mean = r.reduce((a, b) => a + b, 0) / r.length;
+    const vol = Math.sqrt(r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1)) * Math.sqrt(252);
+    const trend = price > ma200 && ma50 > ma200 ? 'naik' : price < ma200 && ma50 < ma200 ? 'turun' : 'campuran';
+    return { price, ma50, ma200, rsi, hi, lo, worst, vol, trend };
+  }
+
+  // Menjelaskan hasil analyze dengan teori yang umum. Berlaku untuk pasar, bukan nasihat untuk orang tertentu.
+  function marketView(m, fmt) {
+    const p0 = (x) => pct(x * 100, 0); const hot = m.rsi > 70; const cold = m.rsi < 30;
+    const head = {
+      naik: ['good', 'Tren sedang naik', `Teori tren menganggap ini kondisi untuk membeli bertahap atau tetap memegang.${hot ? ' Kenaikannya sudah cepat, jadi sebagian orang menunggu harga lebih tenang.' : ''}`],
+      turun: ['warn', 'Tren sedang turun', `Teori tren menganggap ini kondisi untuk menunggu atau mengurangi.${cold ? ' Penurunannya sudah tajam, dan investor jangka panjang kadang mulai membeli sedikit demi sedikit di titik seperti ini.' : ''}`],
+      campuran: ['info', 'Arahnya belum jelas', 'Tanda-tandanya saling bertentangan. Teori tren menyarankan menunggu sampai arahnya lebih jelas.'],
+    }[m.trend];
+    const above = m.price > m.ma200;
+    return {
+      tone: head[0], title: head[1], body: head[2],
+      reads: [
+        ['Tren (teori Dow)', `Harga ${fmt(m.price)}. Rata-rata 50 hari ${fmt(m.ma50)}, dan rata-rata 200 hari ${fmt(m.ma200)}.`],
+        ['Kecepatan (RSI Wilder)', `Nilainya ${Math.round(m.rsi)} dari 100. ${hot ? 'Di atas 70 disebut jenuh beli: naiknya sudah cepat.' : cold ? 'Di bawah 30 disebut jenuh jual: turunnya sudah tajam.' : 'Antara 30 dan 70 dianggap wajar.'}`],
+        ['Posisi setahun terakhir', `${p0(1 - m.price / m.hi)} di bawah harga tertinggi ${fmt(m.hi)}, dan ${p0(m.price / m.lo - 1)} di atas harga terendah ${fmt(m.lo)}.`],
+        ['Risiko (teori portofolio Markowitz)', `Naik turunnya sekitar ${p0(m.vol)} setahun. Penurunan sebulan terburuk dalam setahun ini ${p0(m.worst)}. Risiko berkurang kalau uang tidak ditaruh di satu tempat saja.`],
+      ],
+      buy: [
+        above ? `Tren masih dianggap baik selama harga di atas ${fmt(m.ma200)}.${m.ma50 < m.price ? ` Sebagian orang menunggu harga turun mendekati ${fmt(m.ma50)}.` : ''}` : `Tren dianggap pulih kalau harga naik dan bertahan di atas ${fmt(m.ma200)}.`,
+        'Tanpa menebak waktu: beli dengan jumlah kecil yang sama tiap bulan (dollar-cost averaging).',
+        'Pakai uang yang tidak akan dibutuhkan bertahun-tahun, setelah dana darurat terkumpul.',
+      ],
+      sell: [
+        'Uangnya akan segera dipakai, atau tujuannya sudah tercapai. Alasan ini berlaku apa pun kondisi pasarnya.',
+        above ? `Tren dianggap melemah kalau harga turun ke bawah ${fmt(m.ma200)}.` : `Harga sudah di bawah ${fmt(m.ma200)}. Pengikut tren biasanya mengurangi, sedangkan investor jangka panjang umumnya tetap memegang selama tujuannya tidak berubah.`,
+        'Porsinya sudah jauh lebih besar dari rencana awal, sehingga perlu diseimbangkan lagi (rebalancing).',
+      ],
+    };
+  }
+
   // ---------- Rencana dana ----------
   // Jawaban: { fund, start, until, kos, kosTimes, kuota, kuotaTimes, pagi, siang, malam, mode, ride, every, lain }
   // kos dan kuota = harga sekali bayar, dikali kosTimes dan kuotaTimes. Tidak pernah dipotong per hari.
@@ -436,5 +487,5 @@ const Logic = (() => {
     return n >= 1e6 ? `${f(n / 1e6)}\u00a0jt` : n >= 1000 ? `${f(n / 1000)}rb` : f(n);
   };
 
-  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove };
+  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove, readLong, analyze, marketView };
 })();

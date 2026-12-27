@@ -176,6 +176,17 @@ test('kategori buatan sendiri masuk kebutuhan lain', () => {
   L.setCustom([]); eq([e.spent, row.name, chips, 'x1' in L.OUT], [7000, 'Laundry', 6, false]);
 });
 
+const seri = (f, n = 240) => Array.from({ length: n }, (_, i) => ({ d: L.addDays('2026-01-01', i), v: f(i) }));
+test('analisis pasar: tren naik, turun, dan riwayat kurang', () => {
+  const up = L.analyze(seri((i) => 100 + i)); const dn = L.analyze(seri((i) => 400 - i));
+  eq([up.trend, up.rsi, up.ma50, up.ma200, dn.trend, dn.rsi, L.analyze(seri((i) => i + 1, 199))], ['naik', 100, 314.5, 239.5, 'turun', 0, null]);
+  eq(L.analyze(seri(() => 100)).trend, 'campuran'); near(L.analyze(seri((i) => (i % 2 ? 101 : 100))).rsi, 51.85);
+});
+test('riwayat ringkas dibaca, isian rusak dibuang', () => eq(L.readLong('2026-01-02:10.5,<b>:3,2026-01-03:x,2026-01-04:0'), [{ d: '2026-01-02', v: 10.5 }]));
+test('analisis pasar tidak memberi perintah atau janji', () => {
+  for (const f of [(i) => 100 + i, (i) => 400 - i, () => 100]) { const t = JSON.stringify(L.marketView(L.analyze(seri(f)), L.rp)); if (/\b(belilah|juallah|borong|pasti|dijamin|segera beli|segera jual)\b/i.test(t) || /NaN|undefined/.test(t)) throw new Error(t); }
+});
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };

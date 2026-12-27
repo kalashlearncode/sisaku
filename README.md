@@ -3,7 +3,7 @@
 Aplikasi pencatat uang untuk mahasiswa. Isi dana dan tanggal akhirnya, lalu lihat jatah harian, tabungan, dan dampak pengeluaran tak terduga.
 
 - Catatan hanya tersimpan di perangkat pengguna. Tidak ada akun dan tidak ada server penyimpanan.
-- Data saham dan emas berasal dari sumber luar dan bersifat edukasi, bukan ajakan membeli atau menjual.
+- Data saham dan emas berasal dari sumber luar dan bersifat edukasi, bukan ajakan membeli atau menjual. Analisis tren memakai rata-rata 50 dan 200 hari serta RSI 14 hari dari riwayat setahun, sama untuk semua pengguna.
 
 ## Menjalankan di Windows
 

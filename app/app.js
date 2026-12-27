@@ -427,11 +427,26 @@
   const drawCharts = () => charts.forEach((c) => { const el = $(c.id); if (el) lineChart(el, c.points, c.tick, c.full); });
   const tableOf = (points, full) => `<details><summary>Lihat angka harian</summary><table><tr><th scope="col">Tanggal</th><th scope="col">Nilai</th></tr>${points.slice().reverse().map((p) => `<tr><td>${shortDate(p.d)}</td><td>${full(p.v)}</td></tr>`).join('')}</table></details>`;
 
-  function quote({ id, name, price, unit, q, moveText, points, movePoints = points, tick, full, explain, thing }) {
+  // Hasil uji aturan tren pada harga harian 2016-2026: berapa persen harga lebih tinggi 3 bulan kemudian, dibanding hari biasa.
+  const PROOF = { ihsg: { name: 'IHSG', naik: 47, turun: 61, campuran: 57, biasa: 53 }, gold: { name: 'emas (dalam dolar)', naik: 66, turun: 72, campuran: 53, biasa: 66 } };
+  const TREND = { naik: 'tren naik', turun: 'tren turun', campuran: 'arah belum jelas' };
+  const proofText = (p, trend) => `Aturan ini kami uji pada harga ${p.name} dari 2016 sampai 2026. Setelah tanda "${TREND[trend]}", harganya lebih tinggi 3 bulan kemudian pada <b>${p[trend]}%</b> kejadian. Di hari biasa <b>${p.biasa}%</b>. ${trend === 'turun' ? 'Artinya, tanda turun tidak berarti harga akan terus turun.' : trend === 'naik' ? 'Artinya, tanda naik tidak membuat kenaikan lebih mungkin terjadi.' : 'Artinya, tanda ini tidak memberi kepastian.'} Jangan mengambil keputusan dari tanda ini saja.`;
+  function analysis(long, fmt, proof) {
+    const m = L.analyze(long);
+    if (!m) return '<p class="sub">Analisis muncul setelah riwayat harga setahun berhasil dimuat.</p>';
+    const v = L.marketView(m, fmt); const list = (items) => `<ul>${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+    return `<div class="analysis"><div class="tip">${ICON[v.tone]}<div><h3>${v.title}</h3><p>${esc(v.body)}</p></div></div>
+      <h4>Kapan orang biasanya membeli</h4>${list(v.buy)}<h4>Kapan orang biasanya menjual</h4>${list(v.sell)}
+      <div class="proof"><h4>Seberapa bisa dipercaya?</h4><p>${proofText(proof, m.trend)}</p></div>
+      <details><summary>Lihat dasar analisisnya</summary><dl>${v.reads.map(([t, b]) => `<dt>${esc(t)}</dt><dd>${esc(b)}</dd>`).join('')}</dl></details></div>`;
+  }
+
+  function quote({ id, name, price, unit, q, moveText, points, movePoints = points, tick, full, explain, thing, long, proof }) {
     if (points.length > 1) charts.push({ id, points, tick, full });
     return `<article class="quote"><h3>${name}</h3><p class="price">${price} <small>${unit}</small></p><p>${moveText}</p>
       <p class="sub">${when(q)}, ${esc(q.source)}${q.stale ? '. Sumber sedang tidak bisa dihubungi, ini data simpanan' : ''}</p>
       ${points.length > 1 ? `<div class="chart" id="${id}"></div>` : ''}<p>${explain} ${L.describeMove(movePoints, q.changePct)} ${sinceText(points, thing)}</p>
+      ${analysis(long, full, proof)}
       ${points.length > 1 ? tableOf(points, full) : ''}</article>`;
   }
 
@@ -443,11 +458,13 @@
     const a = ihsg ? quote({
       id: 'chart-ihsg', name: 'Saham Indonesia (IHSG)', price: ihsg.price.toLocaleString('id-ID', { maximumFractionDigits: 1 }), unit: 'poin', q: ihsg,
       moveText: move(ihsg.changePct), points: ihsg.points, tick: plain, full: plain, thing: 'IHSG',
+      long: L.readLong(ihsg.long), proof: PROOF.ihsg,
       explain: 'IHSG merangkum harga saham di Bursa Efek Indonesia.',
     }) : missing('Saham Indonesia (IHSG)');
     const b = g ? quote({
       id: 'chart-gold', name: 'Emas dunia', price: L.rp(g.price), unit: 'per gram', q: gold,
       moveText: gold.changePct == null ? move(null) : `${move(gold.changePct)} dalam dolar`, points: g.points, movePoints: gold.points, tick: juta, full: L.rp, thing: 'harga ini',
+      long: L.goldInRupiah({ ...gold, points: L.readLong(gold.long) }, { ...usdidr, points: L.readLong(usdidr.long) }).points, proof: PROOF.gold,
       explain: 'Harga emas dunia yang dirupiahkan. Harga emas batangan di toko biasanya lebih tinggi, dan harga jual kembalinya lebih rendah.',
     }) : missing('Emas dunia');
     const fx = usdidr ? `<p class="sub" style="padding-top:12px">Kurs ${L.rp(usdidr.price)} per dolar AS. Saat rupiah melemah, harga emas dalam rupiah ikut naik.</p>` : '';

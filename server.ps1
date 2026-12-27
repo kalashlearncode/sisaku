@@ -21,7 +21,7 @@ function Get-Json([string]$Uri) {
 
 function Get-YahooSeries([string]$Symbol) {
     $s = [Uri]::EscapeDataString($Symbol)
-    $r = (Get-Json "https://query1.finance.yahoo.com/v8/finance/chart/${s}?range=1mo&interval=1d").chart.result[0]
+    $r = (Get-Json "https://query1.finance.yahoo.com/v8/finance/chart/${s}?range=1y&interval=1d").chart.result[0]
     $close = $r.indicators.quote[0].close
     $offset = [int]$r.meta.gmtoffset
     $points = @()
@@ -30,12 +30,17 @@ function Get-YahooSeries([string]$Symbol) {
         $d = [DateTimeOffset]::FromUnixTimeSeconds($r.timestamp[$i] + $offset).ToString('yyyy-MM-dd')
         $points += @{ d = $d; v = [double]$close[$i] }
     }
+    # Setahun penuh hanya untuk analisis, ditulis ringkas. Grafik cukup sebulan terakhir.
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $long = ($points | ForEach-Object { $_.d + ':' + $_.v.ToString('0.##', $inv) }) -join ','
+    $from = (Get-Date).AddDays(-34).ToString('yyyy-MM-dd')
+    $points = @($points | Where-Object { $_.d -ge $from })
     $price = [double]$r.meta.regularMarketPrice
     if ($price -le 0 -or $points.Count -lt 2) { throw "Data $Symbol tidak lengkap" }
     $change = $r.meta.regularMarketChangePercent
     if ($null -eq $change) { $change = ($price / $points[-2].v - 1) * 100 }
     @{
-        price = $price; changePct = [double]$change; points = $points
+        price = $price; changePct = [double]$change; points = $points; long = $long
         date = [DateTimeOffset]::FromUnixTimeSeconds($r.meta.regularMarketTime + $offset).ToString('yyyy-MM-dd')
         source = 'Yahoo Finance'
     }
