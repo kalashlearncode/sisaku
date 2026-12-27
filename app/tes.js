@@ -142,6 +142,18 @@ test('hemat makan tidak lewat 30% walau berkali-kali', () => {
   const r = buy(1500000); const have = L.coverSources(r.txs, set, T, A); eq(have.makan, 0);
 });
 
+const closing = (amount) => ({ ...tx('out', 'tabungan', amount, T), akhir: true });
+test('rencana yang ditutup tidak lagi berlaku', () => { eq([L.isActive(A, T), L.isActive({ ...A, ended: T }, T)], [true, false]); });
+test('sisa rencana pindah dari sisa uang ke tabungan', () => {
+  const s = L.summary([tx('in', 'ortu', 500000, T), closing(500000)], { savedStart: 100000 }, T, { ...A, ended: T }); eq([s.balance, s.saved, s.active], [0, 600000, false]);
+});
+test('sisa rencana lama tidak dihitung sebagai target nabung rencana baru', () => {
+  const B = { ...A, start: T, until: L.addDays(T, 30) }; const list = [tx('in', 'ortu', B.fund, T)];
+  const a = L.summary(list, set, T, B); const b = L.summary([...list, closing(300000)], set, T, B);
+  if (!(a.savingLeft > 0)) throw new Error('rencana uji harus punya target nabung');
+  eq(b.savingLeft, a.savingLeft); eq(L.envelopes([...list, closing(300000)], B, T).find((e) => e.key === 'tabungan').spent, 0);
+});
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };

@@ -32,7 +32,9 @@
     if (p.kuotaTimes === undefined && validDate(p.start) && validDate(p.until)) p = { ...p, kuotaTimes: p.kuota ? L.guessKuotaTimes(L.planDays(p)) : 0, lain: Math.ceil((p.lain * L.planDays(p)) / 30 / 1000) * 1000 };
     if (!PLAN_KEYS.every((key) => Number.isSafeInteger(p[key]) && p[key] >= 0) || !p.fund) return null;
     if (!validDate(p.start) || !validDate(p.until) || p.until < p.start || L.planDays(p) > 800) return null;
-    return Object.fromEntries([...PLAN_KEYS, 'start', 'until', 'mode'].map((key) => [key, p[key]]));
+    const kept = Object.fromEntries([...PLAN_KEYS, 'start', 'until', 'mode'].map((key) => [key, p[key]]));
+    if (validDate(p.ended) && p.ended >= p.start) kept.ended = p.ended;
+    return kept;
   }
   const validTx = (t) => t && typeof t === 'object' && ['in', 'out'].includes(t.type)
     && Number.isSafeInteger(t.amount) && t.amount > 0
@@ -45,6 +47,7 @@
       const cover = {};
       if (extra) for (const key of ['cadangan', 'senang', 'tabungan', 'simpanan', 'makan']) { const n = t.cover?.[key]; if (Number.isSafeInteger(n) && n > 0) cover[key] = n; }
       return {
+        ...(t.akhir === true && t.type === 'out' && t.cat === 'tabungan' ? { akhir: true } : {}),
         ...(extra ? { extra, cover: L.trimCover(cover, t.amount), ...(t.reset === true ? { reset: true } : {}) } : {}),
         id: crypto.randomUUID(), type: t.type, amount: t.amount, date: t.date,
         cat: Object.hasOwn(cats, t.cat) ? t.cat : (t.type === 'in' ? 'lainin' : 'lain'), note: String(t.note || '').slice(0, 80),
@@ -151,7 +154,7 @@
     const s = L.summary(state.txs, state.settings, today(), state.plan);
     $('balance').textContent = L.rp(s.balance);
     if (!s.active) {
-      $('today').innerHTML = `<p>${state.plan ? `Rencanamu selesai pada ${L.longDate(state.plan.until)}. Buat yang baru untuk melihat jatah harian.` : 'Isi danamu dan pilih harus cukup sampai kapan. Jatah harianmu langsung dihitung.'}</p>`;
+      $('today').innerHTML = `<p>${state.plan ? `Rencanamu selesai pada ${L.longDate(state.plan.ended || state.plan.until)}. Buat yang baru untuk melihat jatah harian.` : 'Isi danamu dan pilih harus cukup sampai kapan. Jatah harianmu langsung dihitung.'}</p>`;
       return;
     }
     const span = `Harus cukup sampai ${L.longDate(s.until)}, ${s.daysLeft === 1 ? 'hari ini hari terakhir' : `${s.daysLeft} hari lagi`}.`;
@@ -286,13 +289,42 @@
       $('env-home').innerHTML = envRows(env);
       box.innerHTML = `${active ? '' : `<section class="invite"><div><h2>Rencana ini sudah selesai</h2><p>Harga yang pernah kamu isi masih tersimpan. Tinggal isi dana dan tanggal yang baru.</p></div><div class="invite-actions"><button type="button" class="primary" data-new>Buat rencana baru</button></div></section>`}
         <section class="card"><div class="head"><h2>Pembagian dana</h2>${active ? '<button type="button" class="plain" data-edit-plan>Ubah rencana</button>' : ''}</div>${planDetail(plan, state.txs)}
-        ${active ? '<button type="button" class="soft full" data-surprise style="margin-top:14px">Ada pengeluaran tak terduga</button><button type="button" class="soft full" data-new style="margin-top:8px">Mulai rencana baru</button>' : ''}</section>
+        ${active ? '<button type="button" class="soft full" data-surprise style="margin-top:14px">Ada pengeluaran tak terduga</button><button type="button" class="soft full" data-new style="margin-top:8px">Mulai rencana baru</button><button type="button" class="soft full" data-finish style="margin-top:8px">Selesaikan rencana</button>' : !plan.ended && L.summary(state.txs, state.settings, today(), plan).balance > 0 ? '<button type="button" class="soft full" data-finish style="margin-top:14px">Pindahkan sisa uang ke tabungan</button>' : ''}</section>
         <div class="view one"><section class="card"><h2>Terpakai sejak ${L.longDate(plan.start)}</h2>${envRows(env)}</section>
         <section class="card"><h2>Saran dari harga di tempatmu</h2>${tipList(L.planTips(plan, state.txs))}</section></div>`;
     }
     box.querySelectorAll('[data-surprise]').forEach((b) => { b.onclick = openSurprise; });
     box.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => openPlanner(false); });
+    box.querySelectorAll('[data-finish]').forEach((b) => { b.onclick = finishPlan; });
     box.querySelectorAll('[data-edit-plan]').forEach((b) => { b.onclick = () => openPlanner(true); });
+  }
+
+  // Menutup rencana sekarang juga, dan memindahkan sisa uangnya ke tabungan kalau diinginkan.
+  function finishPlan() {
+    const s = L.summary(state.txs, state.settings, today(), state.plan);
+    const safe = s.balance - s.billsLeft; const active = s.active;
+    const finish = (amount) => {
+      const undo = snapshot();
+      if (active) state.plan = { ...state.plan, ended: today() };
+      if (amount > 0) state.txs.push({ id: crypto.randomUUID(), type: 'out', cat: 'tabungan', amount, note: 'Sisa rencana', date: today(), akhir: true });
+      month = today().slice(0, 7); save(); render();
+      toast(`${active ? 'Rencana selesai. ' : ''}${amount > 0 ? `${L.rp(amount)} masuk tabungan.` : active ? 'Sisa uangmu tidak berubah.' : ''}`, undo);
+    };
+    const move = [];
+    if (safe > 0) move.push([safe, `Pindahkan ${L.rp(safe)} ke tabungan`]);
+    if (s.balance > 0 && s.billsLeft > 0) move.push([s.balance, `Pindahkan semua, ${L.rp(s.balance)}`]);
+    if (s.balance > 0) move.push(['lain', 'Pilih jumlah lain']);
+    if (active) move.push([0, s.balance > 0 ? 'Biarkan di Sisa uang' : 'Selesaikan rencana']);
+    if (safe <= 0 && active) move.unshift(move.pop()); // uangnya hanya cukup untuk tagihan: utamakan tidak dipindahkan
+    const el = openPanel(active ? 'Selesaikan rencana' : 'Pindahkan sisa uang', `<p class="fine">Sisa uangmu</p><p class="saved" style="margin-bottom:12px">${L.rp(s.balance)}</p>
+      ${s.balance > 0 && s.billsLeft > 0 ? `<div class="tip">${ICON.warn}<div><h3>Tagihan belum dibayar</h3><p>Kos atau kuota ${L.rp(s.billsLeft)} belum tercatat dibayar.${safe > 0 ? ' Sebaiknya uangnya disisakan.' : ' Sebaiknya jangan dipindahkan dulu.'}</p></div></div>` : ''}
+      ${active ? '<p class="fine">Rencana ditutup hari ini. Semua catatanmu tetap ada, dan kamu bisa langsung membuat rencana baru.</p>' : ''}
+      ${move.map(([n, name], i) => `<button type="button" class="${i ? 'soft' : 'primary'} full" data-move="${n}"${i ? ' style="margin-top:8px"' : ''}>${name}</button>`).join('')}`);
+    el.querySelectorAll('[data-move]').forEach((b) => { b.onclick = () => {
+      el.close();
+      if (b.dataset.move !== 'lain') { finish(Number(b.dataset.move)); return; }
+      openSheet({ title: 'Pindahkan ke tabungan', badge: badge('tabungan', 'out', true), chips: k(20, 50, 100, 200, 500).filter((n) => n < s.balance), max: s.balance, maxName: 'Sisa uangmu', cta: active ? 'Pindahkan dan selesaikan' : 'Pindahkan', onSave: (v) => finish(v.amount) });
+    }; });
   }
 
   function render() {
@@ -494,7 +526,7 @@
     const done = (value) => {
       if (!value && !o.zero) { q('.error').textContent = 'Pilih atau ketuk nominalnya dulu.'; q('.error').hidden = false; return; }
       const max = o.max;
-      if (max !== undefined && value > max) { q('.error').textContent = `Tabunganmu ${L.rp(max)}. Pilih nominal yang lebih kecil.`; q('.error').hidden = false; return; }
+      if (max !== undefined && value > max) { q('.error').textContent = `${o.maxName || 'Tabunganmu'} ${L.rp(max)}. Pilih nominal yang lebih kecil.`; q('.error').hidden = false; return; }
       el.close(); o.onSave({ amount: value, date, cat, note: q('[data-note]')?.value.trim() ?? '' });
     };
     const drawAmount = () => {
@@ -709,7 +741,7 @@
     const old = state.demo ? null : state.plan;
     const a = old ? { ...old } : {};
     const balance = state.demo ? 0 : L.summary(state.txs, state.settings, today()).balance;
-    if (!edit || !old) { a.start = today(); delete a.until; delete a.kosTimes; delete a.kuotaTimes; delete a.lain; if (balance > 0) a.fund = balance; else delete a.fund; }
+    if (!edit || !old) { a.start = today(); delete a.ended; delete a.until; delete a.kosTimes; delete a.kuotaTimes; delete a.lain; if (balance > 0) a.fund = balance; else delete a.fund; }
     // Selisih dana dengan yang sudah tercatat, supaya Sisa uang di Beranda sama dengan dana di rencana.
     const missingMoney = () => a.fund - (edit && old ? old.fund : balance);
     // Rencana baru dimulai dari uang yang tersisa, jadi penyesuaian lama tidak dibawa.

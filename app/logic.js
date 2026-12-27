@@ -55,7 +55,11 @@ const Logic = (() => {
   }
 
   // Rencana berlaku dari plan.start sampai plan.until, kedua tanggal itu ikut dihitung.
-  const isActive = (plan, today) => !!plan && plan.start <= today && today <= plan.until;
+  // plan.ended: tanggal rencana ditutup lebih awal.
+  const isActive = (plan, today) => !!plan && !plan.ended && plan.start <= today && today <= plan.until;
+
+  // Sisa uang yang ditabung saat rencana ditutup bukan bagian dari target nabung rencana mana pun.
+  const isClosing = (t) => t.akhir === true && t.cat === 'tabungan';
 
   // Tanpa rencana yang berlaku, daysLeft dan safeDaily bernilai null: aplikasi tidak menebak jangka waktunya.
   function summary(txs, settings, today, plan) {
@@ -69,7 +73,7 @@ const Logic = (() => {
     const inPlan = active ? past.filter((t) => t.date >= plan.start) : [];
     const daysLeft = active ? diffDays(today, plan.until) + 1 : null;
     const billsLeft = active ? Math.max(0, budgets.tagihan - sum(inPlan.filter((t) => t.cat === 'kos' && !t.extra))) : 0;
-    const savingLeft = active ? Math.max(0, budgets.tabungan - sum(inPlan.filter((t) => t.cat === 'tabungan'))) : 0;
+    const savingLeft = active ? Math.max(0, budgets.tabungan - sum(inPlan.filter((t) => t.cat === 'tabungan' && !isClosing(t)))) : 0;
     const free = balance - billsLeft - savingLeft;
     // Belanja harian hari ini dikembalikan dulu, supaya jatah hari ini tidak menyusut tiap kali mencatat.
     const todaySpent = sum(past.filter((t) => t.date === today && isFlex(t)));
@@ -315,7 +319,7 @@ const Logic = (() => {
 
   // Jatah tiap kelompok dibanding yang sudah terpakai sejak rencana dimulai.
   function envelopes(txs, plan, today) {
-    const list = txs.filter((t) => t.type === 'out' && !t.extra && t.date >= plan.start && t.date <= today && t.date <= plan.until);
+    const list = txs.filter((t) => t.type === 'out' && !t.extra && !isClosing(t) && t.date >= plan.start && t.date <= today && t.date <= plan.until);
     const { budgets, days } = adjustedPlan(plan, txs);
     const elapsed = Math.min(1, (diffDays(plan.start, today) + 1) / days);
     return Object.entries(GROUPS).map(([key, g]) => ({
