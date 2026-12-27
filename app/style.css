@@ -349,3 +349,8 @@ dialog.lock::backdrop { background: var(--plane); }
 .analysis h4 { font-size: 1rem; font-weight: 700; margin: 18px 0 4px; } .analysis ul { margin: 0; padding-left: 20px; list-style: disc; } .analysis li { margin: 6px 0; max-width: 58ch; text-wrap: pretty; }
 .analysis li::marker { color: var(--ink-2); } .proof { border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; margin-top: 18px; } .proof h4 { margin-top: 0; }
 .analysis dt { font-weight: 650; margin-top: 10px; } .analysis dd { margin: 2px 0 0; color: var(--ink-2); max-width: 58ch; }
+#stocks { margin-top: 10px; } .stock { grid-template-columns: 52px minmax(0, 1fr) auto; } .ticker { display: grid; place-items: center; height: 40px; border-radius: 13px; background: var(--sunken); font-size: 0.8125rem; font-weight: 740; }
+.stock > span:last-child { text-align: right; } .stock > span:last-child small { display: block; font-weight: 500; font-size: 0.8125rem; } .stock:hover .ticker { background: var(--press); }
+.sheet .price { font-size: 1.75rem; font-weight: 740; } .sheet .price small { font-size: 0.9375rem; font-weight: 500; color: var(--ink-2); }
+.analysis .pair { display: flex; justify-content: space-between; gap: 12px; } .analysis .pair span:last-child { white-space: nowrap; }
+.analysis .checks { list-style: none; padding: 0; } .checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; margin: 12px 0; } .checks svg { width: 24px; height: 24px; } .checks b { font-weight: 650; } .checks p { color: var(--ink-2); margin: 2px 0 0; }

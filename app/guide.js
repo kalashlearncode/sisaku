@@ -24,7 +24,7 @@ const GUIDE = (() => {
       text: ['Ketuk <b>Pengeluaran tak terduga</b>, pilih barang dan harganya, lalu pilih uangnya diambil dari mana.', 'Dampaknya terlihat sebelum dicatat, jadi bisa dipakai untuk menimbang jadi beli atau tidak.'] },
     { id: 'pasar', icon: 'market', name: 'Membaca pasar', title: 'Pasar untuk belajar',
       art: '<div class="minis"><div class="mini">Saham (IHSG)<svg viewBox="0 0 100 44" preserveAspectRatio="none"><path class="line" d="M0 34L20 28L40 32L60 16L80 20L100 8"/></svg></div><div class="mini">Emas per gram<svg viewBox="0 0 100 44" preserveAspectRatio="none"><path class="line" d="M0 20L20 26L40 14L60 22L80 12L100 16"/></svg></div></div>',
-      text: ['Halaman <b>Pasar</b> menampilkan pergerakan saham dan emas beserta analisis trennya.', 'Ada juga penjelasan kapan orang biasanya membeli dan menjual menurut teori investasi. Ini bahan belajar, dan keputusannya tetap di tanganmu.'] },
+      text: ['Halaman <b>Pasar</b> menampilkan pergerakan saham dan emas beserta analisis trennya.', 'Di <b>Saham perusahaan</b>, ketuk salah satu untuk melihat nilai wajarnya menurut rumus Graham dan Buffett.', 'Ada juga penjelasan kapan orang biasanya membeli dan menjual menurut teori investasi. Ini bahan belajar, dan keputusannya tetap di tanganmu.'] },
     { id: 'kunci', icon: 'kunci', name: 'Mengunci dengan PIN', title: 'Kunci catatanmu',
       art: '<div class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>',
       text: ['Buka <b>Pengaturan</b>, lalu <b>Kunci PIN</b>. Catatanmu dienkripsi, dan Sisaku meminta PIN saat dibuka.', 'PIN yang lupa tidak bisa dipulihkan siapa pun. Unduh cadangan dulu, dan simpan kata sandinya.'] },

@@ -291,6 +291,55 @@ const Logic = (() => {
     };
   }
 
+  // ---------- Penilaian saham ----------
+  const STOCKS = {
+    AMRT: ['Alfamart', 'Minimarket'], ANTM: ['Aneka Tambang', 'Tambang emas dan nikel'], ASII: ['Astra', 'Otomotif dan lainnya'], BBCA: ['Bank BCA', 'Bank', true], BBNI: ['Bank BNI', 'Bank', true],
+    BBRI: ['Bank BRI', 'Bank', true], BMRI: ['Bank Mandiri', 'Bank', true], GOTO: ['GoTo', 'Teknologi'], ICBP: ['Indofood CBP', 'Makanan'], INDF: ['Indofood', 'Makanan'],
+    KLBF: ['Kalbe Farma', 'Obat'], PTBA: ['Bukit Asam', 'Tambang batu bara'], TLKM: ['Telkom', 'Telekomunikasi'], UNTR: ['United Tractors', 'Alat berat'], UNVR: ['Unilever Indonesia', 'Kebutuhan rumah'],
+  };
+  // Asumsi yang sama untuk semua saham, supaya bisa dibandingkan. NEED = hasil setahun yang diminta investor.
+  const NEED = 0.12; const FOREVER = 0.03; const MAX_GROWTH = 0.05; const SAFETY = 0.25;
+  const meanOf = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  function valuate(s, usdidr) {
+    const [name, sector, bank = false] = STOCKS[s.code] || [s.code, ''];
+    const out = { code: s.code, name, sector, bank, price: s.price, models: [], checks: [], status: 'kosong' };
+    const f = s.fin; const fx = f?.ccy === 'IDR' ? 1 : f?.ccy === 'USD' ? usdidr : 0;
+    if (!f || !fx || !(f.sh > 0) || !(s.price > 0)) return out;
+    const eps = (f.ttm * fx) / f.sh; const book = (f.eq * fx) / f.sh;
+    const ni = f.ni || []; const eqs = f.eqs || []; const fcf = f.fcf || [];
+    const roes = ni.length === eqs.length ? ni.map((x, i) => (eqs[i] > 0 ? x / eqs[i] : 0)) : [];
+    const roe = roes.length ? meanOf(roes) : f.eq > 0 ? f.ttm / f.eq : 0;
+    const growth = ni.length > 1 && ni[0] > 0 && ni[ni.length - 1] > 0 ? (ni[ni.length - 1] / ni[0]) ** (1 / (ni.length - 1)) - 1 : null;
+    const pe = eps > 0 ? s.price / eps : null; const pbv = book > 0 ? s.price / book : null; const yieldPct = (f.div * fx) / f.sh / s.price;
+    Object.assign(out, { eps, book, roe, growth, pe, pbv, yieldPct, date: f.date });
+    // Rumusnya menganggap laba akan berlanjut, jadi tidak dipakai kalau perusahaannya pernah rugi.
+    const steady = eps > 0 && ni.every((x) => x > 0);
+    out.falling = steady && ni.length > 1 && ni[ni.length - 1] < ni[0];
+    const add = (key, value) => { if (steady && Number.isFinite(value) && value > 0) out.models.push({ key, value }); };
+    if (eps > 0 && book > 0) add('graham', Math.sqrt(22.5 * eps * book));
+    if (bank) {
+      if (book > 0 && eps > 0) add('bank', (book * (roe - MAX_GROWTH)) / (NEED - MAX_GROWTH));
+    } else if (fcf.length && eps > 0) {
+      const cash = (meanOf(fcf) * fx) / f.sh; const g = Math.max(0, Math.min(MAX_GROWTH, growth ?? 0));
+      let v = 0; for (let y = 1; y <= 10; y++) v += (cash * (1 + g) ** y) / (1 + NEED) ** y;
+      v += (cash * (1 + g) ** 10 * (1 + FOREVER)) / (NEED - FOREVER) / (1 + NEED) ** 10;
+      add('buffett', v);
+    }
+    const check = (ok, key, value) => out.checks.push({ ok, key, value });
+    check(roe >= 0.15, 'roe', roe);
+    if (ni.length > 1) check(ni.every((x) => x > 0) && ni[ni.length - 1] > ni[0], 'laba', growth);
+    if (!bank && f.debt != null && f.eq > 0) check(f.debt / f.eq <= 0.5, 'utang', f.debt / f.eq);
+    if (!bank && fcf.length) check(fcf.every((x) => x > 0), 'kas', [fcf.filter((x) => x > 0).length, fcf.length]);
+    check(pe !== null && pe <= 15, 'pe', pe);
+    check(growth !== null && growth > 0 && pe !== null && pe / (growth * 100) <= 1, 'peg', growth > 0 && pe ? pe / (growth * 100) : null);
+    if (out.models.length) {
+      const v = out.models.map((m) => m.value); const lo = Math.min(...v); const hi = Math.max(...v);
+      out.safe = lo * (1 - SAFETY); out.low = lo; out.high = hi;
+      out.status = s.price <= out.safe ? 'murah' : s.price < lo ? 'bawah' : s.price > hi ? 'atas' : 'antara';
+    }
+    return out;
+  }
+
   // ---------- Rencana dana ----------
   // Jawaban: { fund, start, until, kos, kosTimes, kuota, kuotaTimes, pagi, siang, malam, mode, ride, every, lain }
   // kos dan kuota = harga sekali bayar, dikali kosTimes dan kuotaTimes. Tidak pernah dipotong per hari.
@@ -487,5 +536,5 @@ const Logic = (() => {
     return n >= 1e6 ? `${f(n / 1e6)}\u00a0jt` : n >= 1000 ? `${f(n / 1000)}rb` : f(n);
   };
 
-  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove, readLong, analyze, marketView };
+  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove, readLong, analyze, marketView, STOCKS, valuate };
 })();

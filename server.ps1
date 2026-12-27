@@ -60,6 +60,60 @@ function Get-BackupPrice([string]$Name) {
     throw "Tidak ada sumber cadangan untuk $Name"
 }
 
+# Saham besar dari berbagai bidang, sebagai contoh belajar. Nama dan bidangnya ada di app/logic.js.
+$stockCodes = 'AMRT', 'ANTM', 'ASII', 'BBCA', 'BBNI', 'BBRI', 'BMRI', 'GOTO', 'ICBP', 'INDF', 'KLBF', 'PTBA', 'TLKM', 'UNTR', 'UNVR'
+
+# Angka laporan keuangan untuk rumus penilaian. ni, eqs, fcf = per tahun, dari yang terlama.
+function Get-Financials([string]$Code) {
+    $types = 'annualNetIncomeCommonStockholders,annualStockholdersEquity,annualFreeCashFlow,annualCashDividendsPaid,annualTotalDebt,annualOrdinarySharesNumber,quarterlyStockholdersEquity,quarterlyTotalDebt,quarterlyOrdinarySharesNumber,trailingNetIncomeCommonStockholders'
+    $to = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $res = (Get-Json "https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/$Code.JK?type=$types&period1=1546300800&period2=$to").timeseries.result
+    $t = @{}
+    foreach ($r in $res) {
+        $name = [string]@($r.meta.type)[0]
+        $t[$name] = @($r.$name | Where-Object { $_ -and $null -ne $_.reportedValue.raw } | Sort-Object asOfDate)
+    }
+    $values = { param($name) [double[]]@($t[$name] | Where-Object { $_ } | ForEach-Object { [double]$_.reportedValue.raw }) }
+    $latest = { param($name) @(@($t["quarterly$name"]) + @($t["annual$name"]) | Where-Object { $_ } | Sort-Object asOfDate)[-1] }
+    $income = @($t['trailingNetIncomeCommonStockholders'] | Where-Object { $_ })[-1]
+    if (-not $income) { $income = @($t['annualNetIncomeCommonStockholders'] | Where-Object { $_ })[-1] }
+    $equity = & $latest 'StockholdersEquity'; $shares = & $latest 'OrdinarySharesNumber'; $debt = & $latest 'TotalDebt'
+    if (-not $income -or -not $equity -or -not $shares) { throw "Laporan $Code tidak lengkap" }
+    $div = @($t['annualCashDividendsPaid'] | Where-Object { $_ })[-1]
+    @{
+        at = (Get-Date).ToString('yyyy-MM-dd'); date = [string]$income.asOfDate; ccy = [string]$income.currencyCode
+        ttm = [double]$income.reportedValue.raw; eq = [double]$equity.reportedValue.raw; sh = [double]$shares.reportedValue.raw
+        debt = $(if ($debt) { [double]$debt.reportedValue.raw } else { $null })
+        div = $(if ($div) { [Math]::Abs([double]$div.reportedValue.raw) } else { 0 })
+        ni = (& $values 'annualNetIncomeCommonStockholders'); eqs = (& $values 'annualStockholdersEquity'); fcf = (& $values 'annualFreeCashFlow')
+    }
+}
+
+function Get-Stocks($Old) {
+    $list = @(); $failed = 0
+    foreach ($code in $stockCodes) {
+        $prev = @($Old | Where-Object { $_ -and $_.code -eq $code })[0]
+        # Berhenti mencoba kalau sumbernya sedang bermasalah.
+        if ($failed -lt 3) {
+            try {
+                $q = Get-YahooSeries "$code.JK"
+                $close = @($q.long -split ',' | ForEach-Object { [double]::Parse(($_ -split ':')[1], [Globalization.CultureInfo]::InvariantCulture) })
+                $range = $close | Measure-Object -Minimum -Maximum
+                # Laporan keuangan berubah per kuartal, jadi cukup diambil sekali sehari.
+                $today = (Get-Date).ToString('yyyy-MM-dd')
+                $fin = if ($prev -and $prev.fin -and $prev.fin.at -eq $today) { $prev.fin } else { try { Get-Financials $code } catch { Write-Host "Laporan ${code}: $($_.Exception.Message)"; if ($prev) { $prev.fin } else { $null } } }
+                $list += @{
+                    code = $code; price = $q.price; changePct = $q.changePct; date = $q.date; hi = $range.Maximum; lo = $range.Minimum; fin = $fin
+                    ma200 = $(if ($close.Count -ge 200) { ($close | Select-Object -Last 200 | Measure-Object -Average).Average } else { $null })
+                }
+                $failed = 0; continue
+            } catch { $failed++; Write-Host "Saham ${code}: $($_.Exception.Message)" }
+        }
+        if ($prev) { $list += $prev }
+    }
+    , $list
+}
+
 function Get-Market {
     if ($script:market -and ((Get-Date) - $script:marketAt).TotalMinutes -lt $cacheMinutes) { return $script:market }
 
@@ -85,7 +139,7 @@ function Get-Market {
             }
         }
     }
-    $json = @{ fetchedAt = [DateTimeOffset]::UtcNow.ToString('o'); items = $items } | ConvertTo-Json -Depth 6 -Compress
+    $json = @{ fetchedAt = [DateTimeOffset]::UtcNow.ToString('o'); items = $items; stocks = (Get-Stocks $old.stocks) } | ConvertTo-Json -Depth 6 -Compress
     if ($complete) {
         # Hanya hasil lengkap yang disimpan, supaya kegagalan sesaat dicoba lagi.
         $script:market = $json

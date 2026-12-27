@@ -469,7 +469,50 @@
     }) : missing('Emas dunia');
     const fx = usdidr ? `<p class="sub" style="padding-top:12px">Kurs ${L.rp(usdidr.price)} per dolar AS. Saat rupiah melemah, harga emas dalam rupiah ikut naik.</p>` : '';
     $('market').innerHTML = `<div class="quotes">${a}${b}</div>${fx}`;
+    renderStocks();
     drawCharts();
+  }
+
+  // ---------- Saham dan rumus penilaiannya ----------
+  const VALUE = {
+    murah: ['good', 'Jauh di bawah nilai wajar', (r) => `Harganya sudah di bawah batas aman ${L.rp(r.safe)}. Menurut rumusnya, di titik seperti inilah pembeli ala Graham dan Buffett mulai tertarik, setelah memastikan perusahaannya sehat.`],
+    bawah: ['info', 'Di bawah nilai wajar', (r) => `Harganya lebih rendah dari hitungan rumus, tetapi belum melewati batas aman ${L.rp(r.safe)}.`],
+    antara: ['info', 'Di sekitar nilai wajar', (r) => `Rumusnya berbeda pendapat: nilainya antara ${L.rp(r.low)} dan ${L.rp(r.high)}.`],
+    atas: ['warn', 'Di atas nilai wajar', (r) => `Harganya lebih tinggi dari semua hitungan rumus. Pembeli ala Graham dan Buffett biasanya menunggu. Pasar mungkin memperkirakan labanya akan tumbuh cepat.`],
+    kosong: ['open', 'Belum bisa dinilai', () => 'Rumus ini hanya cocok untuk perusahaan yang selalu untung dalam beberapa tahun terakhir dan laporannya lengkap.'],
+  };
+  const n1 = (x) => x.toLocaleString('id-ID', { maximumFractionDigits: 1 });
+  const pctSigned = (x) => `${x < 0 ? '−' : ''}${L.pct(x * 100, 0)}`;
+  const signed = (x) => `${x < 0 ? 'turun' : 'naik'} ${L.pct(x * 100, 0)}`;
+  const MODELS = {
+    graham: ['Graham Number (Benjamin Graham)', (r) => `√(22,5 × laba per saham ${L.rp(r.eps)} × modal per saham ${L.rp(r.book)})`],
+    buffett: ['Owner earnings (Warren Buffett)', () => 'Rata-rata arus kas bebas per saham, diproyeksikan 10 tahun, lalu dihitung nilainya sekarang dengan hasil 12% setahun. Pertumbuhannya dibatasi paling tinggi 5%.'],
+    bank: ['Nilai wajar bank (model Gordon)', (r) => `Modal per saham ${L.rp(r.book)} × (ROE ${L.pct(r.roe * 100, 0)} − 5%) ÷ (12% − 5%)`],
+  };
+  const CHECKS = {
+    roe: ['Untung besar dari modalnya (Buffett)', (v) => `ROE rata-rata ${pctSigned(v)}, patokannya minimal 15%.`],
+    laba: ['Selalu untung dan bertumbuh (Buffett)', (v) => (v === null ? 'Pernah rugi dalam beberapa tahun terakhir.' : `Laba ${signed(v)} per tahun.`)],
+    utang: ['Utangnya kecil (Buffett)', (v) => `Utang ${L.pct(v * 100, 0)} dari modal, patokannya paling tinggi 50%.`],
+    kas: ['Kasnya selalu positif (Buffett)', ([a, b]) => `Arus kas bebasnya positif di ${a} dari ${b} tahun terakhir.`],
+    pe: ['Harga wajar terhadap laba (Graham)', (v) => (v === null ? 'Perusahaan sedang rugi.' : `PER ${n1(v)} kali, patokannya paling tinggi 15.`)],
+    peg: ['Harga sepadan dengan pertumbuhan (Peter Lynch)', (v) => (v === null ? 'Labanya tidak bertumbuh.' : `PEG ${v.toLocaleString('id-ID', { maximumFractionDigits: 2 })}, patokannya paling tinggi 1.`)],
+  };
+  const valued = () => (Array.isArray(market?.stocks) ? market.stocks : []).filter((s) => s && L.STOCKS[s.code]).map((s) => ({ s, r: L.valuate(s, market.items.usdidr?.price) }));
+  function renderStocks() {
+    const list = valued(); $('stocks-card').hidden = !list.length;
+    $('stocks').innerHTML = list.map(({ s, r }) => `<button type="button" class="item stock" data-stock="${r.code}"><span class="ticker">${r.code}</span><span><b>${r.name}</b><small>${r.sector}</small></span><span>${L.rp(s.price)}<small>${VALUE[r.status][1]}</small>${r.falling ? '<small>Laba menurun</small>' : ''}</span></button>`).join('');
+  }
+  $('stocks').onclick = (e) => { const b = e.target.closest('[data-stock]'); if (b) openStock(b.dataset.stock); };
+  function openStock(code) {
+    const { s, r } = valued().find((x) => x.r.code === code); const v = VALUE[r.status];
+    const trend = s.ma200 ? `Rata-rata 200 hari ${L.rp(s.ma200)}, jadi harganya sedang ${s.price >= s.ma200 ? 'di atas' : 'di bawah'} tren jangka panjang. ` : '';
+    openPanel(`${r.name} (${r.code})`, `<p class="price">${L.rp(s.price)} <small>per saham</small></p><p>${move(s.changePct)}</p><p class="sub">${when(s)}. Dijual per lot isi 100 saham, atau ${L.rp(s.price * 100)}.</p>
+      <div class="analysis"><div class="tip">${ICON[r.falling ? 'warn' : v[0]]}<div><h3>${v[1]}${r.falling ? ', tetapi labanya menurun' : ''}</h3><p>${v[2](r)}${r.falling ? ` Laba tahunannya ${signed(r.growth)} per tahun, sehingga hitungan ini bisa terlalu tinggi.` : ''}</p></div></div>
+      ${r.models.length ? `<h4>Kapan menarik dan kapan mahal</h4><ul><li><b>Batas aman untuk membeli:</b> ${L.rp(r.safe)} atau kurang. Itu 25% di bawah nilai wajar terendah (margin of safety).</li><li><b>Dianggap mahal:</b> di atas ${L.rp(r.high)}. Sebagian orang mulai menjual di titik ini, atau saat perusahaannya memburuk.</li></ul>
+      <h4>Hitungan nilai wajar</h4><dl>${r.models.map((m) => `<dt class="pair"><span>${MODELS[m.key][0]}</span><span>${L.rp(m.value)}</span></dt><dd>${MODELS[m.key][1](r)}</dd>`).join('')}</dl>` : ''}
+      ${r.checks.length ? `<h4>Pemeriksaan perusahaan: ${r.checks.filter((c) => c.ok).length} dari ${r.checks.length} terpenuhi</h4><ul class="checks">${r.checks.map((c) => `<li>${c.ok ? ICON.good : ICON.open}<div><b>${CHECKS[c.key][0]}</b><p>${CHECKS[c.key][1](c.value)}</p></div></li>`).join('')}</ul>
+      <p class="sub">${trend}PBV ${r.pbv > 0 ? n1(r.pbv) : '-'} kali. Dividen sekitar ${L.pct(r.yieldPct * 100, 1)} setahun. Laporan keuangan sampai ${L.parse(r.date).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}, Yahoo Finance.</p>` : ''}
+      <div class="proof"><h4>Seberapa bisa dipercaya?</h4><p>Rumus ini belum kami uji di masa lalu, dan hasilnya berubah banyak kalau asumsinya diubah. Harga murah bisa berarti perusahaannya sedang bermasalah. Baca laporan dan beritanya dulu, dan jangan taruh semua uang di satu saham.</p></div></div>`);
   }
 
   // Tanpa server Sisaku (di HP), emas dan kurs diambil langsung. Sumber ini hanya punya harga terakhir, tanpa grafik.
@@ -481,7 +524,7 @@
     if (gold.value?.price > 0) items.gold = { price: gold.value.price, changePct: null, points: [], date: String(gold.value.updatedAt).slice(0, 10), source: 'gold-api.com' };
     if (fx.value?.rates?.IDR > 0) items.usdidr = { price: fx.value.rates.IDR, changePct: null, points: [], date: new Date(fx.value.time_last_update_unix * 1000).toISOString().slice(0, 10), source: 'exchangerate-api.com' };
     if (!items.gold && !items.usdidr) throw new Error('semua sumber gagal');
-    return { items };
+    return { items, stocks: savedMarket()?.stocks };
   }
   async function fetchMarket() {
     // Di komputer data datang dari server.ps1; di alamat internet dari market.json yang diperbarui GitHub Actions.
@@ -492,7 +535,7 @@
       // Kalau pembaruan otomatis berhenti, emas dan kurs tetap diambil langsung.
       if (Date.now() - Date.parse(m.fetchedAt) > 2 * 864e5) {
         if (m.items.ihsg) m.items.ihsg.stale = true;
-        try { const d = await directMarket(m.items.ihsg); d.items.gold ||= m.items.gold; d.items.usdidr ||= m.items.usdidr; return d; } catch { /* pakai data terakhir */ }
+        try { const d = await directMarket(m.items.ihsg); d.items.gold ||= m.items.gold; d.items.usdidr ||= m.items.usdidr; d.stocks = m.stocks; return d; } catch { /* pakai data terakhir */ }
       }
       return m;
     } catch { return directMarket(); }

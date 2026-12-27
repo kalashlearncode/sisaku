@@ -187,6 +187,20 @@ test('analisis pasar tidak memberi perintah atau janji', () => {
   for (const f of [(i) => 100 + i, (i) => 400 - i, () => 100]) { const t = JSON.stringify(L.marketView(L.analyze(seri(f)), L.rp)); if (/\b(belilah|juallah|borong|pasti|dijamin|segera beli|segera jual)\b/i.test(t) || /NaN|undefined/.test(t)) throw new Error(t); }
 });
 
+// Contoh hitungan tangan: laba 100 per saham, modal 1.000 per saham.
+const saham = (x = {}, fin = {}) => ({ code: 'KLBF', price: 1000, fin: { ccy: 'IDR', ttm: 100, eq: 1000, sh: 1, debt: 100, div: 40, ni: [80, 90, 100], eqs: [800, 900, 1000], fcf: [50, 60, 70], date: '2026-09-30', ...fin }, ...x });
+const nilai = (r) => Object.fromEntries(r.models.map((m) => [m.key, Math.round(m.value)]));
+test('Graham Number dan rasio saham', () => { const r = L.valuate(saham()); eq([nilai(r).graham, r.pe, r.pbv, r.yieldPct], [1500, 10, 1, 0.04]); });
+test('owner earnings tanpa pertumbuhan', () => {
+  // Kas 60 setahun: anuitas 10 tahun 339,01 ditambah nilai akhir 60 x 1,03 / 0,09 / 1,12^10 = 221,09.
+  eq(nilai(L.valuate(saham({}, { ni: [100, 90, 80] }))).buffett, 560);
+});
+test('bank dinilai dari ROE, bukan arus kas', () => { const r = L.valuate(saham({ code: 'BBCA' }, { ni: [190, 190], eqs: [1000, 1000] })); eq([nilai(r), r.checks.some((c) => c.key === 'utang' || c.key === 'kas')], [{ graham: 1500, bank: 2000 }, false]); });
+test('perusahaan rugi tidak diberi nilai wajar', () => eq([L.valuate(saham({ code: 'GOTO' }, { ttm: -5, ni: [-9, -5], eqs: [100, 100] })).status, L.valuate({ code: 'GOTO', price: 60, fin: null }).status], ['kosong', 'kosong']));
+test('pernah rugi: tanpa nilai wajar; laba menurun: ditandai', () => { const a = L.valuate(saham({}, { ni: [-50, 80, 100] })); const b = L.valuate(saham({}, { ni: [100, 90, 80] })); eq([a.status, a.falling, b.falling, L.valuate(saham()).falling], ['kosong', false, true, false]); });
+test('laporan dalam dolar memakai kurs', () => eq([nilai(L.valuate(saham({}, { ccy: 'USD' }), 10)).graham, L.valuate(saham({}, { ccy: 'USD' })).status], [15000, 'kosong']));
+test('status harga terhadap rumus', () => { const at = (price) => L.valuate(saham({ code: 'BBCA', price }, { ni: [190, 190], eqs: [1000, 1000] })).status; eq([1125, 1126, 1700, 2001].map(at), ['murah', 'bawah', 'antara', 'atas']); });
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };
