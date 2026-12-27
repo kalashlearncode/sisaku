@@ -61,6 +61,9 @@ const Logic = (() => {
   // Sisa uang yang ditabung saat rencana ditutup bukan bagian dari target nabung rencana mana pun.
   const isClosing = (t) => t.akhir === true && t.cat === 'tabungan';
 
+  // Semua catatan milik sebuah rencana: dari tanggal mulai sampai berakhir, ditambah sisa uang yang ditabung setelahnya.
+  const inPlanRange = (t, plan) => t.date >= plan.start && (t.date <= (plan.ended || plan.until) || isClosing(t));
+
   // Tanpa rencana yang berlaku, daysLeft dan safeDaily bernilai null: aplikasi tidak menebak jangka waktunya.
   function summary(txs, settings, today, plan) {
     const past = txs.filter((t) => t.date <= today);
@@ -418,5 +421,5 @@ const Logic = (() => {
     return n >= 1e6 ? `${f(n / 1e6)}\u00a0jt` : n >= 1000 ? `${f(n / 1000)}rb` : f(n);
   };
 
-  return { OUT, IN, GROUPS, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove };
+  return { OUT, IN, GROUPS, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove };
 })();

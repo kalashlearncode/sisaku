@@ -328,22 +328,22 @@
     }; });
   }
 
-  // Menghapus rencana. Uang yang dulu dicatat otomatis oleh rencana bisa ikut dihapus, untuk yang hanya coba-coba.
+  // Menghapus rencana beserta semua catatan di dalamnya, sehingga uangnya kembali seperti sebelum rencana dibuat.
   function dropPlan() {
-    const isFund = (t) => t.type === 'in' && t.cat === 'lainin' && ['Dana awal', 'Tambahan dana'].includes(t.note) && t.date >= state.plan.start;
-    const fund = L.sum(state.txs.filter(isFund));
-    const after = L.summary(state.txs.filter((t) => !isFund(t)), state.settings, today(), null).balance;
-    const el = openPanel('Hapus rencana?', `<p class="fine">Pembagian jatah dan harga yang kamu isi akan dihapus. Catatan uang keluar dan tabungan tetap ada.</p>
-      <button type="button" class="primary full" data-drop-plan>Hapus rencana saja</button>
-      ${fund ? `<button type="button" class="soft full danger" data-drop-all style="margin-top:8px">Hapus rencana dan dananya</button><p class="fine" style="margin-top:12px">Pilih yang kedua kalau tadi hanya coba-coba. Dana ${L.rp(fund)} yang dicatat rencana ini ikut dihapus, dan Sisa uang menjadi ${L.rp(after)}.</p>` : ''}`);
-    const drop = (all) => () => {
+    const { plan } = state; const mine = state.txs.filter((t) => L.inPlanRange(t, plan)); const rest = state.txs.filter((t) => !L.inPlanRange(t, plan));
+    const now = L.summary(state.txs, state.settings, today(), plan); const after = L.summary(rest, state.settings, today(), null);
+    const total = (test) => L.sum(mine.filter(test));
+    const rows = [['Uang masuk', total((t) => t.type === 'in' && t.cat !== 'ambil')], ['Pengeluaran', total(L.isSpend)], ['Ditabung', total((t) => t.cat === 'tabungan')], ['Diambil dari tabungan', total((t) => t.cat === 'ambil')]].filter(([, n]) => n);
+    const change = (name, a, b) => `<div class="item"><span></span><span><b>${name}</b><small>Sekarang ${L.rp(a)}</small></span><span>Jadi ${L.rp(b)}</span></div>`;
+    const el = openPanel('Hapus rencana dan isinya?', `<p class="fine">${mine.length ? `Rencana ini dihapus bersama ${mine.length} catatan sejak ${L.longDate(plan.start)}: ${rows.map(([name, n]) => `${name.toLowerCase()} ${L.rp(n)}`).join(', ')}.` : 'Rencana ini belum punya catatan, jadi hanya pembagian jatahnya yang dihapus.'}</p>
+      <div class="drop-rows">${change('Sisa uang', now.balance, after.balance)}${change('Tabungan', now.saved, after.saved)}</div>
+      ${rest.length ? '<p class="fine" style="margin-top:12px">Catatan dari luar rencana ini tidak ikut dihapus.</p>' : ''}
+      <button type="button" class="primary full" data-drop-all style="margin-top:12px">Hapus semuanya</button><button type="button" class="soft full" data-close style="margin-top:8px">Batal</button>`);
+    el.querySelector('[data-drop-all]').onclick = () => {
       const undo = snapshot();
-      if (all) state.txs = state.txs.filter((t) => !isFund(t));
-      state.plan = null; el.close(); save(); render(); scrollTo(0, 0);
-      toast(all ? 'Rencana dan dananya dihapus.' : 'Rencana dihapus.', undo);
+      state = { ...state, txs: rest, plan: null, demo: state.demo && rest.length > 0 };
+      filter = null; el.close(); save(); render(); scrollTo(0, 0); toast('Rencana dan isinya dihapus.', undo);
     };
-    el.querySelector('[data-drop-plan]').onclick = drop(false);
-    if (fund) el.querySelector('[data-drop-all]').onclick = drop(true);
   }
 
   function render() {

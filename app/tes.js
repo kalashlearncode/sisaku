@@ -154,6 +154,12 @@ test('sisa rencana lama tidak dihitung sebagai target nabung rencana baru', () =
   eq(b.savingLeft, a.savingLeft); eq(L.envelopes([...list, closing(300000)], B, T).find((e) => e.key === 'tabungan').spent, 0);
 });
 
+test('isi rencana mencakup semua catatan dalam jangka waktunya', () => {
+  const P = { ...A, start: '2026-12-10', until: '2026-12-20' }; const at = (d) => L.inPlanRange(tx('in', 'ortu', 1, d), P);
+  eq([at('2026-12-09'), at('2026-12-10'), at('2026-12-20'), at('2026-12-21'), L.inPlanRange(closing(1), P)], [false, true, true, false, true]);
+  eq(L.inPlanRange(tx('out', 'makan', 1, '2026-12-18'), { ...P, ended: '2026-12-15' }), false);
+});
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };
@@ -163,7 +169,8 @@ const lockA = await Vault.create('482915'); const sealed = await Vault.seal(secr
 await testAsync('catatan terkunci bisa dibuka dengan PIN yang benar', async () => { eq((await Vault.open(envA, '482915')).text === secret, true); });
 await testAsync('PIN salah ditolak', () => rejects(Vault.open(envA, '482916')));
 await testAsync('data yang diubah ditolak', () => rejects(Vault.open({ ...envA, data: (envA.data[0] === 'A' ? 'B' : 'A') + envA.data.slice(1) }, '482915')));
-await testAsync('isi catatan tidak terbaca di data terkunci', async () => { eq(sealed.includes('kopi') || atob(envA.data).includes('kopi'), false); });
+// Dicari potongan yang panjang dan berspasi: kata pendek bisa muncul kebetulan di huruf acak.
+await testAsync('isi catatan tidak terbaca di data terkunci', async () => { eq(sealed.includes('Es kopi') || atob(envA.data).includes('Es kopi'), false); });
 await testAsync('mengunci dua kali tidak menghasilkan data yang sama', async () => { eq((await Vault.seal(secret, lockA)) === sealed, false); });
 test('catatan biasa tidak dianggap terkunci', () => { eq([Vault.envelope('{"txs":[]}'), Vault.envelope('rusak'), Vault.envelope('null'), Vault.envelope(JSON.stringify({ ...envA, iter: 1e12 }))], [null, null, null, null]); });
 test('PIN mudah ditebak dikenali', () => { eq(['111111', '123456', '654321', '901234', '482915'].map(Vault.weakPin), [true, true, true, false, false]); });
