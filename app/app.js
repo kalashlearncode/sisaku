@@ -289,12 +289,13 @@
       $('env-home').innerHTML = envRows(env);
       box.innerHTML = `${active ? '' : `<section class="invite"><div><h2>Rencana ini sudah selesai</h2><p>Harga yang pernah kamu isi masih tersimpan. Tinggal isi dana dan tanggal yang baru.</p></div><div class="invite-actions"><button type="button" class="primary" data-new>Buat rencana baru</button></div></section>`}
         <section class="card"><div class="head"><h2>Pembagian dana</h2>${active ? '<button type="button" class="plain" data-edit-plan>Ubah rencana</button>' : ''}</div>${planDetail(plan, state.txs)}
-        ${active ? '<button type="button" class="soft full" data-surprise style="margin-top:14px">Ada pengeluaran tak terduga</button><button type="button" class="soft full" data-new style="margin-top:8px">Mulai rencana baru</button><button type="button" class="soft full" data-finish style="margin-top:8px">Selesaikan rencana</button>' : !plan.ended && L.summary(state.txs, state.settings, today(), plan).balance > 0 ? '<button type="button" class="soft full" data-finish style="margin-top:14px">Pindahkan sisa uang ke tabungan</button>' : ''}</section>
+        ${active ? '<button type="button" class="soft full" data-surprise style="margin-top:14px">Ada pengeluaran tak terduga</button><button type="button" class="soft full" data-new style="margin-top:8px">Mulai rencana baru</button><button type="button" class="soft full" data-finish style="margin-top:8px">Selesaikan rencana</button>' : !plan.ended && L.summary(state.txs, state.settings, today(), plan).balance > 0 ? '<button type="button" class="soft full" data-finish style="margin-top:14px">Pindahkan sisa uang ke tabungan</button>' : ''}<button type="button" class="soft full danger" data-drop style="margin-top:8px">Hapus rencana</button></section>
         <div class="view one"><section class="card"><h2>Terpakai sejak ${L.longDate(plan.start)}</h2>${envRows(env)}</section>
         <section class="card"><h2>Saran dari harga di tempatmu</h2>${tipList(L.planTips(plan, state.txs))}</section></div>`;
     }
     box.querySelectorAll('[data-surprise]').forEach((b) => { b.onclick = openSurprise; });
     box.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => openPlanner(false); });
+    box.querySelectorAll('[data-drop]').forEach((b) => { b.onclick = dropPlan; });
     box.querySelectorAll('[data-finish]').forEach((b) => { b.onclick = finishPlan; });
     box.querySelectorAll('[data-edit-plan]').forEach((b) => { b.onclick = () => openPlanner(true); });
   }
@@ -325,6 +326,24 @@
       if (b.dataset.move !== 'lain') { finish(Number(b.dataset.move)); return; }
       openSheet({ title: 'Pindahkan ke tabungan', badge: badge('tabungan', 'out', true), chips: k(20, 50, 100, 200, 500).filter((n) => n < s.balance), max: s.balance, maxName: 'Sisa uangmu', cta: active ? 'Pindahkan dan selesaikan' : 'Pindahkan', onSave: (v) => finish(v.amount) });
     }; });
+  }
+
+  // Menghapus rencana. Uang yang dulu dicatat otomatis oleh rencana bisa ikut dihapus, untuk yang hanya coba-coba.
+  function dropPlan() {
+    const isFund = (t) => t.type === 'in' && t.cat === 'lainin' && ['Dana awal', 'Tambahan dana'].includes(t.note) && t.date >= state.plan.start;
+    const fund = L.sum(state.txs.filter(isFund));
+    const after = L.summary(state.txs.filter((t) => !isFund(t)), state.settings, today(), null).balance;
+    const el = openPanel('Hapus rencana?', `<p class="fine">Pembagian jatah dan harga yang kamu isi akan dihapus. Catatan uang keluar dan tabungan tetap ada.</p>
+      <button type="button" class="primary full" data-drop-plan>Hapus rencana saja</button>
+      ${fund ? `<button type="button" class="soft full danger" data-drop-all style="margin-top:8px">Hapus rencana dan dananya</button><p class="fine" style="margin-top:12px">Pilih yang kedua kalau tadi hanya coba-coba. Dana ${L.rp(fund)} yang dicatat rencana ini ikut dihapus, dan Sisa uang menjadi ${L.rp(after)}.</p>` : ''}`);
+    const drop = (all) => () => {
+      const undo = snapshot();
+      if (all) state.txs = state.txs.filter((t) => !isFund(t));
+      state.plan = null; el.close(); save(); render(); scrollTo(0, 0);
+      toast(all ? 'Rencana dan dananya dihapus.' : 'Rencana dihapus.', undo);
+    };
+    el.querySelector('[data-drop-plan]').onclick = drop(false);
+    if (fund) el.querySelector('[data-drop-all]').onclick = drop(true);
   }
 
   function render() {
