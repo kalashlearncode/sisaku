@@ -2,7 +2,7 @@
 
 Aplikasi pencatat uang untuk mahasiswa. Isi dana dan tanggal akhirnya, lalu lihat jatah harian, tabungan, dan dampak pengeluaran tak terduga.
 
-- Catatan hanya tersimpan di perangkat pengguna. Tidak ada akun dan tidak ada server penyimpanan.
+- Catatan tersimpan di perangkat pengguna. Akun email bersifat opsional: kalau dipakai, salinan catatan disimpan di Firebase dan bisa dibaca pengelola. Pengaturannya ada di `app/cloud.js` (`CONFIG`) dan `firestore.rules`.
 - Data saham dan emas berasal dari sumber luar dan bersifat edukasi, bukan ajakan membeli atau menjual. Analisis tren memakai rata-rata 50 dan 200 hari serta RSI 14 hari dari riwayat setahun, sama untuk semua pengguna. Penilaian saham memakai Graham Number, owner earnings, model Gordon untuk bank, dan PEG. Daftar sahamnya ada di `server.ps1` (`$stockCodes`) dan `app/logic.js` (`STOCKS`).
 
 ## Menjalankan di Windows

@@ -44,6 +44,8 @@
   function clean(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.txs)) throw new Error('bukan data Sisaku');
     const own = L.cleanCats(raw.settings?.cats); const ids = new Set(own.map((c) => c.id));
+    // Nomor catatan dipertahankan supaya perangkat lain mengenalinya.
+    const used = new Set(); const idOf = (id) => { const ok = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) && !used.has(id); const x = ok ? id : crypto.randomUUID(); used.add(x); return x; };
     const txs = raw.txs.filter(validTx).map((t) => {
       const extra = t.type === 'out' && t.extra === true && t.cat !== 'tabungan';
       const cover = {};
@@ -51,7 +53,7 @@
       return {
         ...(t.akhir === true && t.type === 'out' && t.cat === 'tabungan' ? { akhir: true } : {}),
         ...(extra ? { extra, cover: L.trimCover(cover, t.amount), ...(t.reset === true ? { reset: true } : {}) } : {}),
-        id: crypto.randomUUID(), type: t.type, amount: t.amount, date: t.date,
+        id: idOf(t.id), type: t.type, amount: t.amount, date: t.date,
         cat: (t.type === 'in' ? Object.hasOwn(L.IN, t.cat) : BASE_TILES.includes(t.cat) || ids.has(t.cat)) ? t.cat : (t.type === 'in' ? 'lainin' : 'lain'), note: String(t.note || '').slice(0, 80),
       };
     });
@@ -136,25 +138,31 @@
   }
 
   let state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+  // Akun yang tersambung: { uid, email, token, time, base }. Terpisah dari state supaya Urungkan tidak mengubahnya.
+  let sync = null;
+  const isMarks = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const cleanSync = (s) => (s && [s.uid, s.email, s.token].every((x) => typeof x === 'string' && x) ? { uid: s.uid, email: s.email, token: s.token, time: typeof s.time === 'string' ? s.time : null, base: isMarks(s.base) && isMarks(s.base.txs) && isMarks(s.base.cats) ? s.base : null } : null);
   const stored = localStorage.getItem(KEY);
   if (stored) {
     const text = Vault.envelope(stored) ? await lockScreen() : stored;
-    try { state = clean(JSON.parse(text)); } catch {
+    try { const raw = JSON.parse(text); state = clean(raw); sync = cleanSync(raw.sync); } catch {
       // Jangan menimpa data yang tidak terbaca; simpan salinannya.
       localStorage.setItem(`${KEY}-rusak`, stored);
       problem('Catatan lama tidak bisa dibaca. Salinannya disimpan di browser. Kalau punya file cadangan, pulihkan lewat Pengaturan.');
     }
   }
   function saveFailed() { problem('Catatan gagal disimpan karena penyimpanan browser penuh atau diblokir. Unduh cadangan lewat Pengaturan.'); }
-  function save() {
-    const text = JSON.stringify({ txs: state.txs, settings: state.settings, plan: state.plan, demo: state.demo });
+  function save(quiet) {
+    const text = JSON.stringify({ txs: state.txs, settings: state.settings, plan: state.plan, demo: state.demo, ...(sync ? { sync } : {}) });
+    if (sync && !quiet) syncSoon();
     if (!lock) { try { localStorage.setItem(KEY, text); } catch { saveFailed(); } return; }
     // Enkripsi berjalan di belakang; antrean menjaga supaya catatan terbaru selalu tersimpan terakhir.
     const use = lock;
     writing = writing.then(async () => localStorage.setItem(KEY, await Vault.seal(text, use))).catch(saveFailed);
   }
 
-  if (state.plan) save(); // rencana versi lama langsung tersimpan dalam bentuk baru
+  let syncTimer; let syncing = false; let syncAgain = false; let syncNote = ''; let syncedAt = null;
+  if (state.plan) save(true); // rencana versi lama langsung tersimpan dalam bentuk baru
   let month = today().slice(0, 7);
   let filter = null;
   let market = null;
@@ -1005,6 +1013,8 @@
   function drawSettings() {
     const active = L.isActive(state.plan, today());
     const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['cats', 'Kategori buatanmu', state.settings.cats?.length || 'Tambah'], ['guide', 'Cara pakai', 'Buka']];
+    if (Cloud.enabled()) rows.unshift(['account', 'Akun', sync ? esc(sync.email) : 'Masuk']);
+    $('backup-note').textContent = sync ? 'Salinan catatanmu juga ada di akunmu. File cadangan tetap berguna kalau akunnya bermasalah.' : 'Catatan hanya tersimpan di perangkat ini. Unduh cadangan sesekali, terutama sebelum membersihkan data browser.';
     if (Vault.supported) rows.push(['pin', 'Kunci PIN', lock ? 'Aktif' : 'Atur']);
     if (!installed()) rows.push(['install', 'Pasang sebagai aplikasi', 'Lihat']);
     $('settings-list').innerHTML = rows.map(([key, name, v]) => `<button type="button" class="option" data-s="${key}"><span>${name}</span><b>${v}</b></button>`).join('');
@@ -1014,6 +1024,7 @@
   $('settings-list').onclick = (e) => {
     const b = e.target.closest('[data-s]'); if (!b) return;
     if (b.dataset.s === 'plan') { $('settings').close(); openPlanner(L.isActive(state.plan, today())); return; }
+    if (b.dataset.s === 'account') { $('settings').close(); openAccount(); return; }
     if (b.dataset.s === 'cats') { $('settings').close(); manageCats(); return; }
     if (b.dataset.s === 'guide' || b.dataset.s === 'install') { $('settings').close(); openGuide(b.dataset.s === 'guide' ? -1 : GUIDE.findIndex((p) => p.id === 'pasang')); return; }
     if (b.dataset.s === 'pin') { $('settings').close(); if (lock) managePin(); else newPin(); return; }
@@ -1106,6 +1117,120 @@
     };
   }
 
+  // ---------- Akun dan penyamaan catatan ----------
+  const payload = () => ({ txs: state.txs, settings: state.settings, plan: state.plan });
+  function syncSoon(ms = 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms); }
+  // pull: ambil dulu versi server. Tanpa itu langsung dikirim, dan server menolak kalau ada perubahan dari perangkat lain.
+  async function syncNow(pull = true) {
+    if (!sync || !Cloud.enabled() || state.demo) return;
+    if (syncing) { syncAgain = true; return; }
+    syncing = true; clearTimeout(syncTimer); const mine = sync;
+    try {
+      for (let i = 0; i < 4; i++) {
+        if (pull || !mine.time) {
+          const remote = await Cloud.read(mine); if (sync !== mine || state.demo) return;
+          if (remote && remote.time !== mine.time) {
+            const theirs = clean(JSON.parse(remote.text)); const before = JSON.stringify(L.baseOf(state));
+            state = clean(L.merge(mine.base, state, theirs)); mine.base = L.baseOf(theirs); mine.time = remote.time;
+            // Urungkan yang masih tampil dibuat sebelum catatan baru datang, jadi tidak boleh dipakai lagi.
+            if (before !== JSON.stringify(L.baseOf(state))) { $('toast').hidden = true; render(); }
+            save(true);
+          } else if (!remote) {
+            // Salinannya hilang: mungkin akunnya dihapus dari perangkat lain. Izin masuk diminta ulang, supaya akun yang sudah dihapus tidak terisi lagi.
+            if (mine.time) Cloud.forget(); mine.time = null;
+          }
+        }
+        const now = L.baseOf(state);
+        if (mine.time && JSON.stringify(now) === JSON.stringify(mine.base)) break;
+        try { const time = await Cloud.write(mine, JSON.stringify(payload()), mine.time); if (sync !== mine) return; mine.time = time; mine.base = now; save(true); break; } catch (e) { if (!e.conflict) throw e; pull = true; if (i === 3) throw e; }
+      }
+      syncNote = ''; syncedAt = new Date();
+    } catch (e) {
+      if (sync === mine) { syncNote = e.ended ? 'Sesi akunmu berakhir. Keluar, lalu masuk lagi.' : e.message; if (e.ended) toast('Masuk lagi ke akunmu untuk menyamakan catatan.'); }
+    } finally {
+      syncing = false; if (syncAgain) { syncAgain = false; syncSoon(300); }
+      if ($('settings').open) drawSettings(); const s = document.querySelector('[data-sync-status]'); if (s) s.textContent = syncStatus();
+    }
+  }
+  const syncStatus = () => syncNote || (syncing ? 'Sedang menyamakan…' : syncedAt ? `Terakhir disamakan pukul ${syncedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.` : 'Belum disamakan sejak dibuka.');
+  const accountFields = (fresh) => `<label class="field"><span>Email</span><input type="email" data-email maxlength="200" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+    <label class="field"><span>Kata sandi${fresh ? ', minimal 8 huruf atau angka' : ''}</span><input type="password" data-pass maxlength="100" autocomplete="${fresh ? 'new-password' : 'current-password'}"></label><p class="error" role="alert"></p>`;
+  // Menjalankan pekerjaan ke server dengan tombol yang menunggu, dan menampilkan kesalahannya di lembar yang sama.
+  function busyButton(el, sel, text, job) {
+    const b = el.querySelector(sel); const label = b.textContent; const err = el.querySelector('.error');
+    const run = async () => {
+      if (b.disabled) return; err.textContent = ''; b.disabled = true; b.textContent = text;
+      try { await job(); } catch (e) { err.textContent = e.message; } finally { b.disabled = false; b.textContent = label; }
+    };
+    b.onclick = run; el.querySelectorAll('.field input').forEach((i) => { i.onkeydown = (e) => { if (e.key === 'Enter') run(); }; });
+  }
+  const typed = (el, min) => {
+    const email = el.querySelector('[data-email]').value.trim(); const pass = el.querySelector('[data-pass]').value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Tulisan emailnya belum benar.'); if (pass.length < min) throw new Error(min > 1 ? 'Kata sandinya minimal 8 huruf atau angka.' : 'Isi kata sandinya dulu.');
+    return [email, pass];
+  };
+  function openAccount() {
+    if (sync) { accountPanel(); return; }
+    const el = openPanel('Masuk ke akunmu', `<p class="fine">Catatanmu akan sama di semua perangkat yang memakai akun ini.</p>${accountFields(false)}<button type="button" class="primary full" data-enter>Masuk</button>
+      <button type="button" class="soft full" data-new-account style="margin-top:8px">Buat akun baru</button><button type="button" class="plain" data-forgot-pass style="margin-top:14px">Lupa kata sandi?</button>`);
+    busyButton(el, '[data-enter]', 'Memeriksa…', async () => linkAccount(await Cloud.signIn(...typed(el, 1))));
+    el.querySelector('[data-new-account]').onclick = newAccount; el.querySelector('[data-forgot-pass]').onclick = forgotPass;
+  }
+  function newAccount() {
+    let agree = false;
+    const el = openPanel('Buat akun', `${accountFields(true)}<div class="proof" style="margin:0 0 4px"><h4 style="margin:0 0 4px">Yang disimpan di server</h4><p>Email dan salinan catatan keuanganmu disimpan di server Google (Firebase). <b>Pengelola Sisaku dan Google bisa membacanya.</b> Kalau tidak mau, pakai Sisaku tanpa akun: catatanmu tetap di perangkat ini saja.</p></div>
+      <button type="button" class="toggle" role="switch" aria-checked="false" data-agree><span>Saya mengerti dan setuju</span><i></i></button><button type="button" class="primary full" data-create>Buat akun</button><button type="button" class="soft full" data-have style="margin-top:8px">Sudah punya akun</button>`);
+    el.querySelector('[data-agree]').onclick = (e) => { agree = !agree; e.currentTarget.setAttribute('aria-checked', agree); };
+    el.querySelector('[data-have]').onclick = openAccount;
+    busyButton(el, '[data-create]', 'Membuat akun…', async () => {
+      const [email, pass] = typed(el, 8); if (!agree) throw new Error('Nyalakan persetujuannya dulu.');
+      const s = await Cloud.signUp(email, pass); Cloud.confirmEmail(s).catch(() => { /* bisa dipakai tanpa konfirmasi */ });
+      await linkAccount(s, 'Akun dibuat. Cek emailmu untuk konfirmasi.');
+    });
+  }
+  function forgotPass() {
+    const el = openPanel('Lupa kata sandi', '<p class="fine">Tautan untuk membuat kata sandi baru dikirim ke emailmu. Catatanmu tidak hilang.</p><label class="field"><span>Email</span><input type="email" data-email maxlength="200" autocomplete="username" autocapitalize="off" spellcheck="false"></label><p class="error" role="alert"></p><button type="button" class="primary full" data-send>Kirim tautan</button>');
+    busyButton(el, '[data-send]', 'Mengirim…', async () => {
+      const email = el.querySelector('[data-email]').value.trim(); if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Tulisan emailnya belum benar.');
+      await Cloud.reset(email); const p = openPanel('Cek emailmu', '<p>Kalau email itu punya akun Sisaku, tautannya segera masuk. Periksa juga folder spam.</p><button type="button" class="primary full" data-ok style="margin-top:14px">Kembali ke Masuk</button>'); p.querySelector('[data-ok]').onclick = openAccount;
+    });
+  }
+  // Menyambungkan perangkat ini. Kalau dua-duanya sudah berisi, pengguna yang memilih.
+  async function linkAccount(session, message = 'Akun tersambung.') {
+    const remote = await Cloud.read(session); const theirs = remote ? clean(JSON.parse(remote.text)) : null; const el = $('sheet');
+    if (state.demo) state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false };
+    const mineFull = state.txs.length || state.plan || state.settings.savedStart; const theirsFull = theirs && (theirs.txs.length || theirs.plan || theirs.settings.savedStart);
+    const connect = (mode) => {
+      sync = { ...session, time: remote?.time || null, base: theirs ? L.baseOf(theirs) : null };
+      if (theirs) state = mode === 'akun' ? { txs: theirs.txs, settings: theirs.settings, plan: theirs.plan, demo: false } : clean(L.merge(null, state, theirs));
+      syncNote = ''; filter = null; save(true); render(); el.close(); toast(message); syncNow(false);
+    };
+    if (!mineFull || !theirsFull) { connect(mineFull ? 'gabung' : theirs ? 'akun' : 'gabung'); return; }
+    openPanel('Dua-duanya sudah berisi', `<p>Perangkat ini punya ${state.txs.length} catatan, dan akunmu punya ${theirs.txs.length} catatan.</p><button type="button" class="primary full" data-join style="margin-top:14px">Gabungkan semuanya</button><button type="button" class="soft full danger" data-theirs style="margin-top:8px">Pakai catatan dari akun saja</button><p class="fine" style="margin-top:12px">Pilihan kedua menghapus ${state.txs.length} catatan di perangkat ini. Pilihan pertama memakai rencana dari akun, kalau ada.</p>`);
+    el.querySelector('[data-join]').onclick = () => connect('gabung'); el.querySelector('[data-theirs]').onclick = () => connect('akun');
+  }
+  function accountPanel() {
+    const el = openPanel('Akunmu', `<p><b>${esc(sync.email)}</b></p><p class="fine" data-sync-status role="status">${esc(syncStatus())}</p><button type="button" class="primary full" data-sync-now>Samakan sekarang</button><button type="button" class="soft full" data-leave style="margin-top:8px">Keluar</button><button type="button" class="soft full danger" data-erase style="margin-top:8px">Hapus akun</button>
+      <p class="fine" style="margin-top:14px">Salinan catatanmu ada di server Google (Firebase). Pengelola Sisaku dan Google bisa membacanya.${lock ? ' PIN hanya mengunci catatan di perangkat ini.' : ''}</p>`);
+    el.querySelector('[data-sync-now]').onclick = () => { syncNow(true); el.querySelector('[data-sync-status]').textContent = syncStatus(); };
+    el.querySelector('[data-leave]').onclick = async (e) => {
+      e.currentTarget.disabled = true; await syncNow(true); if (!sync || !el.open) return;
+      const unsaved = JSON.stringify(L.baseOf(state)) !== JSON.stringify(sync.base);
+      const p = openPanel('Keluar dari akun', `<p>${unsaved ? `<b>Perubahan terakhir belum tersimpan di akun.</b> ${esc(syncNote)}` : 'Semua catatanmu sudah tersimpan di akun.'}</p><button type="button" class="primary full" data-keep style="margin-top:14px">Keluar, simpan catatan di sini</button><button type="button" class="soft full danger" data-clear style="margin-top:8px">Keluar dan hapus dari perangkat ini</button>`);
+      const out = (wipe) => { sync = null; syncedAt = null; Cloud.forget(); if (wipe) { state = { txs: [], settings: { ...DEFAULTS }, plan: null, demo: false }; filter = null; } save(true); render(); p.close(); toast('Kamu sudah keluar dari akun.'); };
+      p.querySelector('[data-keep]').onclick = () => out(false); p.querySelector('[data-clear]').onclick = () => out(true);
+    };
+    el.querySelector('[data-erase]').onclick = () => {
+      const p = openPanel('Hapus akun', '<p>Akun dan salinan catatan di server dihapus selamanya. Catatan di perangkat ini tetap ada.</p><label class="field" style="margin-top:14px"><span>Kata sandi</span><input type="password" data-pass maxlength="100" autocomplete="current-password"></label><p class="error" role="alert"></p><button type="button" class="primary full" data-erase-now>Hapus akun selamanya</button>');
+      busyButton(p, '[data-erase-now]', 'Menghapus…', async () => {
+        const pass = p.querySelector('[data-pass]').value; if (!pass) throw new Error('Isi kata sandinya dulu.');
+        const s = await Cloud.signIn(sync.email, pass); sync = null; save(true);
+        try { await Cloud.remove(s); } catch (e) { sync = { ...s, time: null, base: null }; save(true); throw e; }
+        syncedAt = null; render(); p.close(); toast('Akunmu sudah dihapus.');
+      });
+    };
+  }
+
   // ---------- Data contoh ----------
   $('load-demo').onclick = () => {
     const T = today(); const first = `${shiftMonth(T.slice(0, 7), -1)}-01`; const txs = [];
@@ -1187,7 +1312,7 @@
     const env = Vault.envelope(e.newValue);
     // PIN dipasang, diganti, atau dimatikan di tab lain: mulai lagi dari layar kunci.
     if (!!env !== !!lock || (env && env.salt !== lock.salt)) { location.reload(); return; }
-    try { state = clean(JSON.parse(env ? await Vault.openWith(env, lock) : e.newValue)); render(); } catch { /* biarkan tampilan lama */ }
+    try { const raw = JSON.parse(env ? await Vault.openWith(env, lock) : e.newValue); state = clean(raw); sync = cleanSync(raw.sync); render(); } catch { /* biarkan tampilan lama */ }
   });
   // Dengan PIN: isi layar disembunyikan saat aplikasi ditinggalkan, dan dikunci lagi setelah satu menit.
   let leftAt = 0; let relocking = false;
@@ -1200,6 +1325,11 @@
     } else document.documentElement.classList.remove('cover');
   });
   render(); route(true); loadMarket();
+  // Samakan saat dibuka, saat kembali ke aplikasi, saat internet tersambung, dan tiap 2 menit selama terbuka.
+  syncNow(true);
+  addEventListener('visibilitychange', () => syncNow(!document.hidden));
+  addEventListener('online', () => syncNow(true));
+  setInterval(() => { if (!document.hidden) syncNow(true); }, 120000);
   // Pengguna baru disambut panduan singkat, sekali saja.
   if (!stored && !localStorage.getItem(`${KEY}-panduan`)) openGuide(0, true);
   localStorage.setItem(`${KEY}-panduan`, 'ya');

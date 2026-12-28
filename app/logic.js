@@ -291,6 +291,35 @@ const Logic = (() => {
     };
   }
 
+  // ---------- Menyamakan catatan antarperangkat ----------
+  const stable = (x) => (Array.isArray(x) ? `[${x.map(stable)}]` : x && typeof x === 'object' ? `{${Object.keys(x).filter((k) => x[k] !== undefined).sort().map((k) => `${k}:${stable(x[k])}`)}}` : JSON.stringify(x));
+  function mark(x) { // sidik pendek untuk mengenali perubahan (cyrb53)
+    const s = stable(x ?? null); let a = 0xdeadbeef; let b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
+  const marksOf = (list) => Object.fromEntries(list.map((x) => [x.id, mark(x)]));
+  // Keadaan yang terakhir sama di perangkat dan server.
+  const baseOf = (s) => ({ txs: marksOf(s.txs), cats: marksOf(s.settings.cats || []), plan: mark(s.plan), saved: s.settings.savedStart });
+  function mergeList(base, mine, theirs) {
+    const other = new Map(theirs.map((x) => [x.id, x])); const own = new Set(mine.map((x) => x.id)); const was = (id) => (Object.hasOwn(base, id) ? base[id] : undefined);
+    const kept = mine.flatMap((x) => {
+      const y = other.get(x.id); const changed = mark(x) !== was(x.id);
+      if (y) return [changed ? x : y]; // diubah di dua tempat: perangkat ini yang dipakai
+      return was(x.id) === undefined || changed ? [x] : []; // sudah dihapus di perangkat lain
+    });
+    return [...kept, ...theirs.filter((y) => !own.has(y.id) && (was(y.id) === undefined || mark(y) !== was(y.id)))];
+  }
+  // base kosong berarti perangkat ini baru pertama kali disambungkan.
+  function merge(base, mine, theirs) {
+    const b = base || { txs: {}, cats: {} };
+    const cats = mergeList(b.cats, mine.settings.cats || [], theirs.settings.cats || []);
+    const plan = base ? (mark(mine.plan) !== b.plan ? mine.plan : theirs.plan) : theirs.plan || mine.plan;
+    const savedStart = base ? (mine.settings.savedStart !== b.saved ? mine.settings.savedStart : theirs.settings.savedStart) : theirs.settings.savedStart || mine.settings.savedStart;
+    return { txs: mergeList(b.txs, mine.txs, theirs.txs), settings: { ...theirs.settings, savedStart, ...(cats.length ? { cats } : { cats: undefined }) }, plan, demo: false };
+  }
+
   // ---------- Penilaian saham ----------
   const STOCKS = {
     AMRT: ['Alfamart', 'Minimarket'], ANTM: ['Aneka Tambang', 'Tambang emas dan nikel'], ASII: ['Astra', 'Otomotif dan lainnya'], BBCA: ['Bank BCA', 'Bank', true], BBNI: ['Bank BNI', 'Bank', true],
@@ -536,5 +565,5 @@ const Logic = (() => {
     return n >= 1e6 ? `${f(n / 1e6)}\u00a0jt` : n >= 1000 ? `${f(n / 1000)}rb` : f(n);
   };
 
-  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove, readLong, analyze, marketView, STOCKS, valuate };
+  return { OUT, IN, GROUPS, setCustom, cleanCats, catName, iso, parse, addDays, diffDays, sum, rp, pct, short, longDate, isSpend, cycle, isActive, inPlanRange, planDays, guessKosTimes, guessKuotaTimes, lastsUntil, adjustedPlan, coverSources, allocate, recover, isSurprise, trimCover, summary, byCategory, advise, readiness, makePlan, planTips, envelopes, amountsFor, favorites, goldInRupiah, describeMove, readLong, analyze, marketView, STOCKS, valuate, baseOf, merge };
 })();

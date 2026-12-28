@@ -201,6 +201,22 @@ test('pernah rugi: tanpa nilai wajar; laba menurun: ditandai', () => { const a =
 test('laporan dalam dolar memakai kurs', () => eq([nilai(L.valuate(saham({}, { ccy: 'USD' }), 10)).graham, L.valuate(saham({}, { ccy: 'USD' })).status], [15000, 'kosong']));
 test('status harga terhadap rumus', () => { const at = (price) => L.valuate(saham({ code: 'BBCA', price }, { ni: [190, 190], eqs: [1000, 1000] })).status; eq([1125, 1126, 1700, 2001].map(at), ['murah', 'bawah', 'antara', 'atas']); });
 
+// Penyamaan antarperangkat
+const cat = (id, amount) => ({ id, type: 'out', cat: 'makan', amount, note: '', date: T });
+const isi = (txs, x = {}) => ({ txs, settings: { savedStart: 0 }, plan: null, ...x });
+const ringkas = (s) => s.txs.map((t) => t.id + t.amount).join(' ');
+const awal = isi([cat('a', 1), cat('b', 2), cat('c', 3)]);
+const gabung = (m, t) => ringkas(L.merge(L.baseOf(awal), isi(m), isi(t)));
+test('gabung: tambahan dari dua perangkat sama-sama ada', () => eq(gabung([...awal.txs, cat('x', 9)], [...awal.txs, cat('y', 8)]), 'a1 b2 c3 x9 y8'));
+test('gabung: hapusan di salah satu perangkat berlaku', () => eq([gabung([cat('a', 1), cat('c', 3)], awal.txs), gabung(awal.txs, [cat('a', 1), cat('b', 2)])], ['a1 c3', 'a1 b2']));
+test('gabung: yang diubah tidak kalah oleh yang dihapus', () => eq([gabung([cat('a', 5), cat('b', 2), cat('c', 3)], [cat('b', 2), cat('c', 3)]), gabung([cat('b', 2), cat('c', 3)], [cat('a', 5), cat('b', 2), cat('c', 3)])], ['a5 b2 c3', 'b2 c3 a5']));
+test('gabung: ubahan dari perangkat lain diterima', () => eq([gabung(awal.txs, [cat('a', 7), cat('b', 2), cat('c', 3)]), gabung([cat('a', 6), cat('b', 2), cat('c', 3)], [cat('a', 7), cat('b', 2), cat('c', 3)])], ['a7 b2 c3', 'a6 b2 c3']));
+test('gabung pertama kali: semua catatan dipertahankan', () => { const r = L.merge(null, isi([cat('a', 1)], { settings: { savedStart: 50 } }), isi([cat('b', 2)], { plan: Z })); eq([ringkas(r), r.settings.savedStart, r.plan === Z], ['a1 b2', 50, true]); });
+test('gabung: rencana dan tabungan awal', () => {
+  const b = L.baseOf(awal); const P = { ...Z, fund: 5 };
+  eq([L.merge(b, isi([], { plan: P }), isi([])).plan?.fund, L.merge(b, isi([]), isi([], { plan: P })).plan?.fund, L.merge(b, isi([], { settings: { savedStart: 7 } }), isi([])).settings.savedStart], [5, 5, 7]);
+});
+
 // Enkripsi berjalan tidak serempak, jadi dites terpisah.
 const testAsync = async (name, fn) => { try { await fn(); results.push(`LULUS  ${name}`); } catch (e) { results.push(`GAGAL  ${name}: ${e.message}`); } };
 const rejects = async (p) => { let ok = false; try { await p; } catch { ok = true; } if (!ok) throw new Error('harusnya ditolak'); };

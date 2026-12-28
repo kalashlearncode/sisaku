@@ -6,7 +6,7 @@ const GUIDE = (() => {
   return [
     { id: 'mulai', icon: 'home', name: 'Kenalan dengan Sisaku', title: 'Tahu sisa uangmu setiap hari',
       art: '<div class="hero"><h2>Sisa uang</h2><p class="hero-figure">Rp 1.250.000</p><div class="today-row"><b>Hari ini masih Rp 32.000</b></div><div class="day-bar"><i style="width:35%"></i></div></div>',
-      text: ['Sisaku membagi uangmu supaya cukup sampai tanggal yang kamu pilih.', 'Hampir semuanya tinggal diketuk. Catatanmu tersimpan di perangkat ini saja, tanpa perlu daftar akun.'] },
+      text: ['Sisaku membagi uangmu supaya cukup sampai tanggal yang kamu pilih.', 'Hampir semuanya tinggal diketuk. Langsung bisa dipakai, tanpa wajib daftar akun.'] },
     { id: 'rencana', icon: 'plan', name: 'Membuat rencana', title: 'Mulai dari dana dan tanggalnya',
       art: `<div class="row-chips">${chip('1 jt')}${chip('2 jt', true)}${chip('3 jt')}</div><div class="row-chips">${chip('Akhir bulan ini')}${chip('1 bulan', true)}</div>`,
       text: ['Ketuk <b>Buat rencana</b>, isi dana yang kamu punya, lalu pilih harus cukup sampai kapan.', 'Hanya dana dan tanggal yang wajib. Harga makan, transportasi, kos, dan kuota boleh dilewati dengan <b>Langsung hitung</b>.', 'Pembagiannya bebas kamu atur: ketuk + atau − di <b>Nabung</b> dan <b>Jajan & hiburan</b>.', 'Harga berubah? Buka <b>Rencana</b>, lalu <b>Ubah rencana</b>, dan pilih bagian yang mau diganti.', 'Mau berhenti lebih awal? Ketuk <b>Selesaikan rencana</b>. Sisa uangnya bisa langsung masuk tabungan. Kalau hanya coba-coba, pilih <b>Hapus rencana</b>. Semua catatan di dalamnya ikut terhapus.'] },
