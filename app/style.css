@@ -354,3 +354,6 @@ dialog.lock::backdrop { background: var(--plane); }
 .sheet .price { font-size: 1.75rem; font-weight: 740; } .sheet .price small { font-size: 0.9375rem; font-weight: 500; color: var(--ink-2); }
 .analysis .pair { display: flex; justify-content: space-between; gap: 12px; } .analysis .pair span:last-child { white-space: nowrap; }
 .analysis .checks { list-style: none; padding: 0; } .checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; margin: 12px 0; } .checks svg { width: 24px; height: 24px; } .checks b { font-weight: 650; } .checks p { color: var(--ink-2); margin: 2px 0 0; }
+.line.s1 { stroke: var(--c-makan); } .dot.s1 { fill: var(--c-makan); } .tooltip { line-height: 1.4; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 0.875rem; } .legend span { display: inline-flex; align-items: center; gap: 8px; } .legend i { width: 16px; height: 4px; border-radius: 2px; background: var(--series); } .legend i.s1 { background: var(--c-makan); }
+.legend + .chart { margin-top: 6px; }

@@ -384,37 +384,46 @@
     return `Contoh: Rp\u00a0100.000 yang mengikuti ${thing} sejak ${L.longDate(a.d)} menjadi sekitar ${L.rp((100000 * b.v) / a.v)}, belum termasuk biaya.`;
   }
 
-  function lineChart(el, points, tick, full) {
+  // series: [{ name, points }], paling banyak dua. Semua garis memakai sumbu yang sama.
+  function lineChart(el, series, tick, full) {
     const W = el.clientWidth; const H = 150; const left = 58; const right = 10; const top = 10; const bottom = 24;
     if (!W) return;
-    const vals = points.map((p) => p.v);
+    const days = [...new Set(series.flatMap((s) => s.points.map((p) => p.d)))].sort();
+    const at0 = new Map(days.map((d, i) => [d, i])); const two = series.length > 1;
+    const vals = series.flatMap((s) => s.points.map((p) => p.v));
     const lo = Math.min(...vals); const hi = Math.max(...vals);
     const rough = (hi - lo || hi * 0.01) / 3; const mag = 10 ** Math.floor(Math.log10(rough));
     const step = [1, 2, 5, 10].map((k) => k * mag).find((s) => s >= rough);
     const y0 = Math.floor(lo / step) * step; const y1 = Math.max(Math.ceil(hi / step) * step, y0 + step);
-    const x = (i) => left + (i / (points.length - 1)) * (W - left - right);
+    const last = days.length - 1;
+    const x = (i) => left + (i / last) * (W - left - right);
     const y = (v) => top + (1 - (v - y0) / (y1 - y0)) * (H - top - bottom);
     let grid = '';
     for (let v = y0; v <= y1 + step / 2; v += step) grid += `<line class="grid" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${tick(v)}</text>`;
-    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join('');
-    const last = points.length - 1;
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Grafik ${shortDate(points[0].d)} sampai ${shortDate(points[last].d)}, dari ${full(points[0].v)} ke ${full(points[last].v)}. Tombol panah kiri dan kanan untuk membaca tiap hari.">
-      ${grid}<path class="area" d="${path}L${x(last)} ${H - bottom}L${left} ${H - bottom}Z"/><path class="line" d="${path}"/>
-      <text x="${left}" y="${H - 5}">${shortDate(points[0].d)}</text><text x="${W - right}" y="${H - 5}" text-anchor="end">${shortDate(points[last].d)}</text>
-      <line class="cross" y1="${top}" y2="${H - bottom}" visibility="hidden"/><circle class="dot" r="5" cx="${x(last)}" cy="${y(points[last].v)}"/></svg><div class="tooltip" hidden></div>`;
-    const svg = el.firstElementChild; const tip = el.lastElementChild; const dot = svg.querySelector('.dot'); const cross = svg.querySelector('.cross');
+    const paths = series.map((s) => s.points.map((p, i) => `${i ? 'L' : 'M'}${x(at0.get(p.d)).toFixed(1)} ${y(p.v).toFixed(1)}`).join(''));
+    // Harga yang berlaku di hari itu: catatan terakhir sampai tanggal tersebut.
+    const valueAt = (s, i) => { let r = null; for (const p of s.points) if (p.d <= days[i]) r = p; return r; };
+    const say = series.map((s) => `${two ? `${s.name} ` : ''}dari ${full(s.points[0].v)} ke ${full(s.points[s.points.length - 1].v)}`).join(', ');
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="Grafik ${shortDate(days[0])} sampai ${shortDate(days[last])}, ${say}. Tombol panah kiri dan kanan untuk membaca tiap hari.">
+      ${grid}${two ? '' : `<path class="area" d="${paths[0]}L${x(last)} ${H - bottom}L${left} ${H - bottom}Z"/>`}${paths.map((p, i) => `<path class="line s${i}" d="${p}"/>`).join('')}
+      <text x="${left}" y="${H - 5}">${shortDate(days[0])}</text><text x="${W - right}" y="${H - 5}" text-anchor="end">${shortDate(days[last])}</text>
+      <line class="cross" y1="${top}" y2="${H - bottom}" visibility="hidden"/>${series.map((s, i) => `<circle class="dot s${i}" r="5"/>`).join('')}</svg><div class="tooltip" hidden></div>`;
+    const svg = el.firstElementChild; const tip = el.lastElementChild; const dots = [...svg.querySelectorAll('.dot')]; const cross = svg.querySelector('.cross');
     let at = last;
+    const place = (i) => series.forEach((s, k) => { const p = valueAt(s, i); dots[k].style.display = p ? '' : 'none'; if (p) { dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', y(p.v)); } });
+    const rest = () => series.forEach((s, k) => { const p = s.points[s.points.length - 1]; dots[k].style.display = ''; dots[k].setAttribute('cx', x(at0.get(p.d))); dots[k].setAttribute('cy', y(p.v)); });
+    rest();
     const show = (i) => {
-      at = Math.max(0, Math.min(last, i));
-      dot.setAttribute('cx', x(at)); dot.setAttribute('cy', y(points[at].v));
+      at = Math.max(0, Math.min(last, i)); place(at);
       cross.setAttribute('x1', x(at)); cross.setAttribute('x2', x(at)); cross.setAttribute('visibility', 'visible');
-      tip.textContent = `${shortDate(points[at].d)}: ${full(points[at].v)}`; tip.hidden = false;
+      const now = series.map((s) => [s, valueAt(s, at)]).filter(([, p]) => p);
+      tip.innerHTML = two ? `${shortDate(days[at])}${now.map(([s, p]) => `<br>${s.name} ${full(p.v)}`).join('')}` : `${shortDate(days[at])}: ${full(now[0][1].v)}`; tip.hidden = false;
       const half = tip.offsetWidth / 2;
       tip.style.left = `${Math.max(half, Math.min(W - half, x(at)))}px`;
       // Pindah ke bawah kalau garisnya ada di balik tooltip.
-      tip.style.top = y(points[at].v) < 45 ? `${H - bottom - 34}px` : '0';
+      tip.style.top = Math.min(...now.map(([, p]) => y(p.v))) < tip.offsetHeight + 12 ? `${H - bottom - tip.offsetHeight - 2}px` : '0';
     };
-    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); at = last; dot.setAttribute('cx', x(last)); dot.setAttribute('cy', y(points[last].v)); };
+    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); at = last; rest(); };
     svg.onpointermove = (e) => show(Math.round(((e.clientX - svg.getBoundingClientRect().left - left) / (W - left - right)) * last));
     svg.onpointerdown = svg.onpointermove;
     svg.onpointerleave = hide; svg.onblur = hide; svg.onfocus = () => { if (svg.matches(':focus-visible')) show(last); };
@@ -424,8 +433,11 @@
   const plain = (v) => v.toLocaleString('id-ID', { maximumFractionDigits: 0 });
   const juta = (v) => `${(v / 1e6).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} jt`;
   let charts = [];
-  const drawCharts = () => charts.forEach((c) => { const el = $(c.id); if (el) lineChart(el, c.points, c.tick, c.full); });
-  const tableOf = (points, full) => `<details><summary>Lihat angka harian</summary><table><tr><th scope="col">Tanggal</th><th scope="col">Nilai</th></tr>${points.slice().reverse().map((p) => `<tr><td>${shortDate(p.d)}</td><td>${full(p.v)}</td></tr>`).join('')}</table></details>`;
+  const drawCharts = () => charts.forEach((c) => { const el = $(c.id); if (el) lineChart(el, c.series, c.tick, c.full); });
+  const tableOf = (series, full) => {
+    const days = [...new Set(series.flatMap((s) => s.points.map((p) => p.d)))].sort().reverse(); const maps = series.map((s) => new Map(s.points.map((p) => [p.d, p.v])));
+    return `<details><summary>Lihat angka harian</summary><table><tr><th scope="col">Tanggal</th>${series.map((s) => `<th scope="col">${s.name || 'Nilai'}</th>`).join('')}</tr>${days.map((d) => `<tr><td>${shortDate(d)}</td>${maps.map((m) => `<td>${m.has(d) ? full(m.get(d)) : '-'}</td>`).join('')}</tr>`).join('')}</table></details>`;
+  };
 
   // Hasil uji aturan tren pada harga harian 2016-2026: berapa persen harga lebih tinggi 3 bulan kemudian, dibanding hari biasa.
   const PROOF = { ihsg: { name: 'IHSG', naik: 47, turun: 61, campuran: 57, biasa: 53 }, gold: { name: 'emas (dalam dolar)', naik: 66, turun: 72, campuran: 53, biasa: 66 } };
@@ -441,18 +453,20 @@
       <details><summary>Lihat dasar analisisnya</summary><dl>${v.reads.map(([t, b]) => `<dt>${esc(t)}</dt><dd>${esc(b)}</dd>`).join('')}</dl></details></div>`;
   }
 
-  function quote({ id, name, price, unit, q, moveText, points, movePoints = points, tick, full, explain, thing, long, proof }) {
-    if (points.length > 1) charts.push({ id, points, tick, full });
+  function quote({ id, name, price, unit, q, moveText, points, movePoints = points, tick, full, explain, thing, long, proof, label = '', second = null, note = '' }) {
+    const series = [{ name: label, points }, ...(second ? [second] : [])].filter((s) => s.points.length > 1);
+    if (series.length) charts.push({ id, series, tick, full });
+    const keys = second && series.length > 1 ? `<div class="legend">${series.map((s, i) => `<span><i class="s${i}"></i>${s.name}</span>`).join('')}</div>` : '';
     return `<article class="quote"><h3>${name}</h3><p class="price">${price} <small>${unit}</small></p><p>${moveText}</p>
       <p class="sub">${when(q)}, ${esc(q.source)}${q.stale ? '. Sumber sedang tidak bisa dihubungi, ini data simpanan' : ''}</p>
-      ${points.length > 1 ? `<div class="chart" id="${id}"></div>` : ''}<p>${explain} ${L.describeMove(movePoints, q.changePct)} ${sinceText(points, thing)}</p>
+      ${note}${series.length ? `${keys}<div class="chart" id="${id}"></div>` : ''}<p>${explain} ${L.describeMove(movePoints, q.changePct)} ${sinceText(points, thing)}</p>
       ${analysis(long, full, proof)}
-      ${points.length > 1 ? tableOf(points, full) : ''}</article>`;
+      ${series.length ? tableOf(series, full) : ''}</article>`;
   }
 
   function renderMarket() {
     charts = [];
-    const { ihsg, gold, usdidr } = market.items;
+    const { ihsg, gold, usdidr, goldid } = market.items; const local = goldid?.points?.length ? goldid : null;
     const g = L.goldInRupiah(gold, usdidr);
     const missing = (name) => `<article class="quote"><h3>${name}</h3><p class="empty">Data belum bisa diambil. Periksa koneksi internet, lalu tekan Muat ulang.</p></article>`;
     const a = ihsg ? quote({
@@ -462,11 +476,12 @@
       explain: 'IHSG merangkum harga saham di Bursa Efek Indonesia.',
     }) : missing('Saham Indonesia (IHSG)');
     const b = g ? quote({
-      id: 'chart-gold', name: 'Emas dunia', price: L.rp(g.price), unit: 'per gram', q: gold,
+      id: 'chart-gold', name: 'Emas dunia dan Indonesia', label: 'Emas dunia', second: local && { name: 'Pegadaian', points: local.points },
+      note: local ? `<p style="margin-top:10px"><b>Di Indonesia: ${L.rp(local.price)}</b> untuk 1 gram emas batangan Pegadaian, ${L.pct((local.price / g.price - 1) * 100, 0)} lebih ${local.price >= g.price ? 'tinggi' : 'rendah'} dari harga dunia.</p><p class="sub">Data ${shortDate(local.date)}, ${esc(local.source)}</p>` : '', price: L.rp(g.price), unit: 'per gram', q: gold,
       moveText: gold.changePct == null ? move(null) : `${move(gold.changePct)} dalam dolar`, points: g.points, movePoints: gold.points, tick: juta, full: L.rp, thing: 'harga ini',
       long: L.goldInRupiah({ ...gold, points: L.readLong(gold.long) }, { ...usdidr, points: L.readLong(usdidr.long) }).points, proof: PROOF.gold,
-      explain: 'Harga emas dunia yang dirupiahkan. Harga emas batangan di toko biasanya lebih tinggi, dan harga jual kembalinya lebih rendah.',
-    }) : missing('Emas dunia');
+      explain: 'Harga dunia dirupiahkan per gram. Harga di Indonesia lebih tinggi karena ada biaya cetak dan keuntungan penjual, dan harga jual kembalinya lebih rendah.',
+    }) : missing('Emas dunia dan Indonesia');
     const fx = usdidr ? `<p class="sub" style="padding-top:12px">Kurs ${L.rp(usdidr.price)} per dolar AS. Saat rupiah melemah, harga emas dalam rupiah ikut naik.</p>` : '';
     $('market').innerHTML = `<div class="quotes">${a}${b}</div>${fx}`;
     renderStocks();
@@ -520,7 +535,7 @@
     const get = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
     const [gold, fx] = await Promise.allSettled([get('https://api.gold-api.com/price/XAU'), get('https://open.er-api.com/v6/latest/USD')]);
     // IHSG tidak punya sumber langsung, jadi pakai data terakhir yang pernah tersimpan.
-    const items = { ihsg: ihsg || null, gold: null, usdidr: null };
+    const items = { ihsg: ihsg || null, gold: null, usdidr: null, goldid: savedMarket()?.items.goldid || null };
     if (gold.value?.price > 0) items.gold = { price: gold.value.price, changePct: null, points: [], date: String(gold.value.updatedAt).slice(0, 10), source: 'gold-api.com' };
     if (fx.value?.rates?.IDR > 0) items.usdidr = { price: fx.value.rates.IDR, changePct: null, points: [], date: new Date(fx.value.time_last_update_unix * 1000).toISOString().slice(0, 10), source: 'exchangerate-api.com' };
     if (!items.gold && !items.usdidr) throw new Error('semua sumber gagal');
@@ -535,7 +550,7 @@
       // Kalau pembaruan otomatis berhenti, emas dan kurs tetap diambil langsung.
       if (Date.now() - Date.parse(m.fetchedAt) > 2 * 864e5) {
         if (m.items.ihsg) m.items.ihsg.stale = true;
-        try { const d = await directMarket(m.items.ihsg); d.items.gold ||= m.items.gold; d.items.usdidr ||= m.items.usdidr; d.stocks = m.stocks; return d; } catch { /* pakai data terakhir */ }
+        try { const d = await directMarket(m.items.ihsg); d.items.gold ||= m.items.gold; d.items.usdidr ||= m.items.usdidr; d.stocks = m.stocks; d.items.goldid = m.items.goldid; return d; } catch { /* pakai data terakhir */ }
       }
       return m;
     } catch { return directMarket(); }

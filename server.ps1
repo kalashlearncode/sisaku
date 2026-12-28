@@ -60,6 +60,34 @@ function Get-BackupPrice([string]$Name) {
     throw "Tidak ada sumber cadangan untuk $Name"
 }
 
+# Harga emas batangan Pegadaian 1 gram, satu halaman per hari. Hari yang sudah tersimpan tidak diambil lagi.
+function Get-IndonesianGold($Old) {
+    # 'Febuari' memang ejaan di alamat situsnya.
+    $months = 'Januari', 'Febuari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    $known = @{}
+    foreach ($p in @($Old.points)) { if ($p -and $p.v -gt 0) { $known[[string]$p.d] = [double]$p.v } }
+    $now = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(7)).Date
+    $points = @(); $failed = 0
+    foreach ($i in 0..34) {
+        $day = $now.AddDays(-$i); $d = $day.ToString('yyyy-MM-dd'); $month = $months[$day.Month - 1]
+        # Hari ini dan kemarin dicek ulang, karena harganya bisa diperbarui.
+        if (($i -gt 1 -or $failed -ge 3) -and $known[$d]) { $points += @{ d = $d; v = $known[$d] }; continue }
+        if ($failed -ge 3) { continue }
+        try {
+            $html = (Invoke-WebRequest -Uri "https://harga-emas.org/history-harga/$($day.Year)/$month/$($day.Day)" -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 8).Content
+            $text = ($html -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ') -replace '\s+', ' '
+            # Situs menampilkan halaman lain kalau tanggalnya belum ada, jadi tanggal dan kolomnya dipastikan dulu.
+            if ($text -match "\b$($day.Day) $month $($day.Year)\b" -and $text -match 'Logam Mulia Pegadaian Harga Emas Pluang' -and $text -match ' 1 Rp([\d.]+) Rp[\d.]+ 0\.5 ') {
+                $points += @{ d = $d; v = [double]($Matches[1] -replace '\.', '') }
+            } elseif ($known[$d]) { $points += @{ d = $d; v = $known[$d] } }
+            $failed = 0
+        } catch { $failed++; if ($known[$d]) { $points += @{ d = $d; v = $known[$d] } } }
+    }
+    if (-not $points.Count) { throw 'Harga emas Pegadaian tidak ditemukan' }
+    [array]::Reverse($points)
+    @{ price = $points[-1].v; date = $points[-1].d; changePct = $null; points = $points; source = 'Pegadaian lewat harga-emas.org' }
+}
+
 # Saham besar dari berbagai bidang, sebagai contoh belajar. Nama dan bidangnya ada di app/logic.js.
 $stockCodes = 'AMRT', 'ANTM', 'ASII', 'BBCA', 'BBNI', 'BBRI', 'BMRI', 'GOTO', 'ICBP', 'INDF', 'KLBF', 'PTBA', 'TLKM', 'UNTR', 'UNVR'
 
@@ -139,6 +167,8 @@ function Get-Market {
             }
         }
     }
+    try { $items['goldid'] = Get-IndonesianGold $old.items.goldid }
+    catch { Write-Host "Emas Indonesia: $($_.Exception.Message)"; $items['goldid'] = $old.items.goldid }
     $json = @{ fetchedAt = [DateTimeOffset]::UtcNow.ToString('o'); items = $items; stocks = (Get-Stocks $old.stocks) } | ConvertTo-Json -Depth 6 -Compress
     if ($complete) {
         # Hanya hasil lengkap yang disimpan, supaya kegagalan sesaat dicoba lagi.
