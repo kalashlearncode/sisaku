@@ -161,6 +161,8 @@
     writing = writing.then(async () => localStorage.setItem(KEY, await Vault.seal(text, use))).catch(saveFailed);
   }
 
+  // Sesaat setelah diperbarui, browser bisa masih memakai sebagian file lama. Fitur akun menunggu sampai semuanya baru.
+  const hasCloud = () => typeof Cloud !== 'undefined' && Cloud.enabled() && !!L.merge && !!$('backup-note');
   let syncTimer; let syncing = false; let syncAgain = false; let syncNote = ''; let syncedAt = null;
   if (state.plan) save(true); // rencana versi lama langsung tersimpan dalam bentuk baru
   let month = today().slice(0, 7);
@@ -1013,8 +1015,8 @@
   function drawSettings() {
     const active = L.isActive(state.plan, today());
     const rows = [['plan', active ? `Rencana sampai ${L.longDate(state.plan.until)}` : 'Rencana dana', active ? 'Ubah' : 'Buat'], ['savedStart', 'Tabungan yang sudah ada', L.rp(state.settings.savedStart)], ['cats', 'Kategori buatanmu', state.settings.cats?.length || 'Tambah'], ['guide', 'Cara pakai', 'Buka']];
-    if (Cloud.enabled()) rows.unshift(['account', 'Akun', sync ? esc(sync.email) : 'Masuk']);
-    $('backup-note').textContent = sync ? 'Salinan catatanmu juga ada di akunmu. File cadangan tetap berguna kalau akunnya bermasalah.' : 'Catatan hanya tersimpan di perangkat ini. Unduh cadangan sesekali, terutama sebelum membersihkan data browser.';
+    if (hasCloud()) rows.unshift(['account', 'Akun', sync ? esc(sync.email) : 'Masuk']);
+    const about = $('backup-note'); if (about) about.textContent = sync ? 'Salinan catatanmu juga ada di akunmu. File cadangan tetap berguna kalau akunnya bermasalah.' : 'Catatan hanya tersimpan di perangkat ini. Unduh cadangan sesekali, terutama sebelum membersihkan data browser.';
     if (Vault.supported) rows.push(['pin', 'Kunci PIN', lock ? 'Aktif' : 'Atur']);
     if (!installed()) rows.push(['install', 'Pasang sebagai aplikasi', 'Lihat']);
     $('settings-list').innerHTML = rows.map(([key, name, v]) => `<button type="button" class="option" data-s="${key}"><span>${name}</span><b>${v}</b></button>`).join('');
@@ -1122,7 +1124,7 @@
   function syncSoon(ms = 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms); }
   // pull: ambil dulu versi server. Tanpa itu langsung dikirim, dan server menolak kalau ada perubahan dari perangkat lain.
   async function syncNow(pull = true) {
-    if (!sync || !Cloud.enabled() || state.demo) return;
+    if (!sync || !hasCloud() || state.demo) return;
     if (syncing) { syncAgain = true; return; }
     syncing = true; clearTimeout(syncTimer); const mine = sync;
     try {
