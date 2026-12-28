@@ -2,7 +2,7 @@
 // Selama CONFIG kosong, fitur akun tidak tampil dan tidak ada data yang dikirim.
 // apiKey Firebase memang boleh terlihat umum; yang menjaga datanya adalah firestore.rules.
 const Cloud = (() => {
-  const CONFIG = { apiKey: '', project: '' };
+  const CONFIG = { apiKey: 'AIzaSyCFXnxVKOeIulHk6vuQG49iw7BlqTfulys', project: 'sisaku-app' };
   const enabled = () => !!(CONFIG.apiKey && CONFIG.project);
   const TEXT = {
     EMAIL_EXISTS: 'Email ini sudah punya akun. Pilih Masuk.', INVALID_EMAIL: 'Tulisan emailnya belum benar.', MISSING_EMAIL: 'Isi emailnya dulu.',
